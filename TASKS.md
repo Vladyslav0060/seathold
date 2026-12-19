@@ -66,7 +66,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T05 | DONE | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
 | T10 | DONE | P0 | Frontend infrastructure and UI setup | 0.5–1 hour | T01, T09 |
 | T06 | DONE | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05, T10 |
-| T07 | IN_PROGRESS | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
+| T07 | DONE | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
 | T08 | TODO | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
 
@@ -378,6 +378,15 @@ Prove the two KPIs required by the brief with deterministic automated tests.
 - No test depends on execution order, wall-clock timing or existing seed data.
 - `npm test` runs both required tests from a clean checkout.
 - The final test output can be included or summarized in the README.
+
+**Handoff**
+
+- Status: DONE
+- Last verified commit: `d2066b0` (implementation; final status recorded in the following documentation commit).
+- Completed: three required KPI tests using fresh, dedicated SQLite files, deterministic fixtures with 50 buyers and authenticated sessions, and a fixed clock. Fifty simultaneous HTTP hold attempts across five independent API workers and SQLite connections produce exactly one `201` and 49 `409 SEAT_UNAVAILABLE` responses; SQL verifies the winner's single active hold and seat ownership. Separate tests verify availability and reacquisition exactly at expiry and multi-seat all-or-nothing behavior, including the final database state. README and DECISIONS.md record the results.
+- Remaining: none for T07; next task is T08.
+- Verification: `npm test -- apps/api/src/reservation-kpis.test.ts` passed five consecutive runs (3 tests each); clean-copy `npm ci --offline` succeeded (0 vulnerabilities); clean-copy `npm test` passed (72 tests, 6 files); `npm run build`, `npm run typecheck`, `npm run lint`, `git diff --check` and staged diff check passed.
+- Known issue: lint exits successfully with two existing `react(only-export-components)` warnings in shadcn Badge and Button. HTTP tests require permission to bind local sockets in the sandbox; the tests passed with that permission.
 
 **Dependencies:** T04 and T05. It can be developed alongside T06 once the API is stable.
 
