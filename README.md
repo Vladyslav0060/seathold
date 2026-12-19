@@ -61,9 +61,32 @@ app's ignored `dist/` directory. After building, `npm start -w @seathold/api`
 runs the API; `npm run preview -w @seathold/web` previews the frontend build.
 
 `apps/api/src/app.ts` defines HTTP behavior separately from the listener.
-`apps/web` starts from the official Vite React TypeScript template. Both apps use
+`apps/web` uses Vite, React Router, Tailwind CSS v4 and shadcn/ui (Radix, Nova,
+neutral light theme). Both apps use
 strict TypeScript. Root scripts coordinate npm workspaces; npm's lockfile is committed.
 Reservation writes use explicit SQL and short SQLite write transactions.
+
+## Frontend setup
+
+The minimal router renders `/` and `/about`. The application flows are implemented in T06.
+Shared UI components live in `apps/web/src/components/ui`. The `@/*` alias maps to
+`apps/web/src/*` in TypeScript and Vite. Add components through the shadcn CLI
+from the repository root, for example:
+
+```sh
+npx shadcn@latest add button -c apps/web
+```
+
+Register the shadcn MCP server in Codex from the repository root. Replace the example
+path with the absolute path to the checkout's `apps/web` directory.
+
+```sh
+codex mcp add shadcn -- npx -y shadcn@latest mcp -c /absolute/path/to/seathold/apps/web
+codex mcp get shadcn
+```
+
+Restart Codex after registration. Use its shadcn MCP tools to search the registry and
+retrieve component examples before adding components. See [shadcn MCP setup](https://ui.shadcn.com/docs/mcp#codex).
 
 Setup references: [Vite scaffolding](https://vite.dev/guide/),
 [Express installation](https://expressjs.com/en/5x/starter/installing/).
