@@ -83,6 +83,23 @@ describe('database initialization', () => {
     expect(db.prepare('SELECT COUNT(*) AS count FROM show_seats WHERE hold_id IS NOT NULL OR booking_id IS NOT NULL').get()?.count).toBe(0)
   })
 
+  it('upgrades a populated v1 database without changing domain data', () => {
+    // Reconstruct the previously deployed v1 schema, preserving its seeded data.
+    db.exec('DROP TABLE sessions; DELETE FROM migrations WHERE version = 2;')
+    const before = db.prepare('SELECT * FROM users ORDER BY id').all()
+    migrate(db)
+    migrate(db)
+    expect(db.prepare('SELECT * FROM users ORDER BY id').all()).toEqual(before)
+    expect(db.prepare('SELECT COUNT(*) AS count FROM shows').get()?.count).toBe(50)
+    expect(db.prepare('SELECT version FROM migrations ORDER BY version').all())
+      .toEqual([{ version: 1 }, { version: 2 }])
+    expect(() => db.prepare("INSERT INTO sessions VALUES ('hash', 'missing', 0, 1)").run()).toThrow()
+    expect(() => db.prepare("INSERT INTO sessions VALUES ('hash', 'user-alice', 1, 1)").run()).toThrow()
+    db.prepare("INSERT INTO sessions VALUES ('hash', 'user-alice', 0, 1)").run()
+    expect(() => db.prepare("INSERT INTO sessions VALUES ('hash', 'user-bob', 0, 1)").run()).toThrow()
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  })
+
   it('rolls back a failed seed and allows retry', () => {
     db.close()
     db = openDatabase(join(directory, 'failed-seed.sqlite'))

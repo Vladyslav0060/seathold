@@ -74,5 +74,16 @@ export function migrate(db: DatabaseSync): void {
       db.exec(schema)
       db.prepare('INSERT INTO migrations (version) VALUES (1)').run()
     }
+    if (!db.prepare('SELECT version FROM migrations WHERE version = 2').get()) {
+      db.exec(`
+        CREATE TABLE sessions (
+          token_hash TEXT PRIMARY KEY NOT NULL,
+          user_id TEXT NOT NULL REFERENCES users(id),
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL CHECK (expires_at > created_at)
+        ) STRICT;
+      `)
+      db.prepare('INSERT INTO migrations (version) VALUES (2)').run()
+    }
   })
 }

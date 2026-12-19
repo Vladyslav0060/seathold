@@ -1,8 +1,66 @@
-import express from 'express'
+import express, { type ErrorRequestHandler, type RequestHandler } from 'express'
+import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
+import type { Clock } from './clock.js'
+import { createAuth } from './auth.js'
+import { listShows, showFilters } from './shows.js'
 
-export const app = express()
-app.disable('x-powered-by')
-app.use(express.json())
-app.get('/health', (_request, response) => {
-  response.json({ status: 'ok' })
+const credentials = z.strictObject({
+  email: z.email().max(254),
+  password: z.string().min(1).max(1024),
 })
+const emptyQuery = z.strictObject({})
+
+export function createApp({ db, clock }: { db: DatabaseSync; clock: Clock }) {
+  const app = express()
+  const auth = createAuth(db, clock)
+  app.disable('x-powered-by')
+  app.set('query parser', 'simple')
+  app.use(express.json({ limit: '16kb' }))
+  app.get('/health', (_request, response) => response.json({ status: 'ok' }))
+
+  const requireAuth: RequestHandler = (request, response, next) => {
+    response.set('Cache-Control', 'no-store')
+    const user = auth.authenticate(request.get('authorization'))
+    if (!user) {
+      response.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Valid authentication required' } })
+      return
+    }
+    response.locals.user = user
+    next()
+  }
+  app.post('/auth/login', async (request, response) => {
+    const input = credentials.parse(request.body)
+    emptyQuery.parse(request.query)
+    const session = await auth.login(input.email, input.password)
+    response.set('Cache-Control', 'no-store')
+    if (!session) {
+      response.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } })
+      return
+    }
+    response.json(session)
+  })
+  app.get('/me', requireAuth, (request, response) => {
+    emptyQuery.parse(request.query)
+    if (request.body !== undefined) emptyQuery.parse(request.body)
+    response.set('Cache-Control', 'no-store').json(response.locals.user)
+  })
+  app.get('/shows', (request, response) => {
+    response.json({ shows: listShows(db, showFilters.parse(request.query)) })
+  })
+  app.use((_request, response) => {
+    response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } })
+  })
+  const errors: ErrorRequestHandler = (error, _request, response, _next) => {
+    if (error instanceof z.ZodError || error?.type === 'entity.parse.failed') {
+      response.status(400).json({ error: { code: 'INVALID_INPUT', message: 'Invalid request input' } })
+    } else if (error?.type === 'entity.too.large') {
+      response.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body too large' } })
+    } else {
+      console.error(error)
+      response.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } })
+    }
+  }
+  app.use(errors)
+  return app
+}

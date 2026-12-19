@@ -42,6 +42,12 @@ T01 uses npm workspaces `apps/api` and `apps/web`. The original empty `backend/`
 - Schema migrations and seed writes each use a short `BEGIN IMMEDIATE` transaction. Foreign keys, unique originating hold per booking and exclusive seat ownership constraints support later reservation services; runtime expiry and checkout validation remain T04/T05 work.
 - Verification: database smoke tests passed (5 tests); complete suite passed (6 tests); build, type-check and lint passed. Two real `npm run db:init` invocations succeeded. Local HTTP tests and the tsx CLI required running outside the sandbox to open local sockets; this was an environment restriction, not an application failure.
 
+## T03 — authentication and catalogue defaults
+
+- Chosen: opaque 32-byte random bearer tokens with 24-hour persisted SQLite sessions; store only SHA-256 token hashes. Password verification uses the existing salted scrypt format and asynchronous derivation. Identity and session expiry come from the server and injected Clock.
+- Considered: JWT and HttpOnly cookie sessions. Opaque bearer sessions avoid signing-key configuration and fit the planned API client; clients must protect tokens. Refresh, server logout and cleanup are outside T03.
+- Catalogue is public. Combine literal name substring search, exact type/city and inclusive UTC calendar dates; use a next-day exclusive upper SQL boundary. SQLite ASCII case folding matches the English seed names; full Unicode search is outside the MVP.
+- Verification: 41 tests passed, including session persistence, exact expiry, populated v1 upgrade and date boundaries; build, type-check and lint passed.
 ## T09 — development startup
 
 - Chosen: Turbo runs a port preflight and the existing SQLite migration/seed command before both persistent development tasks. These tasks are uncached because they depend on local state. The API and frontend ports default to 3000 and 5173 and can be overridden explicitly.
