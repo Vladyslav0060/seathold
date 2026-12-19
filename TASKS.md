@@ -66,7 +66,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T05 | DONE | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
 | T10 | DONE | P0 | Frontend infrastructure and UI setup | 0.5–1 hour | T01, T09 |
 | T06 | DONE | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05, T10 |
-| T07 | TODO | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
+| T07 | IN_PROGRESS | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
 | T08 | TODO | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
 
