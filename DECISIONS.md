@@ -41,3 +41,8 @@ T01 uses npm workspaces `apps/api` and `apps/web`. The original empty `backend/`
 - Use salted scrypt hashes for seeded passwords, with the stored format documented in README for T03. Login/session behavior remains T03 work.
 - Schema migrations and seed writes each use a short `BEGIN IMMEDIATE` transaction. Foreign keys, unique originating hold per booking and exclusive seat ownership constraints support later reservation services; runtime expiry and checkout validation remain T04/T05 work.
 - Verification: database smoke tests passed (5 tests); complete suite passed (6 tests); build, type-check and lint passed. Two real `npm run db:init` invocations succeeded. Local HTTP tests and the tsx CLI required running outside the sandbox to open local sockets; this was an environment restriction, not an application failure.
+
+## T09 — development startup
+
+- Chosen: Turbo runs a port preflight and the existing SQLite migration/seed command before both persistent development tasks. These tasks are uncached because they depend on local state. The API and frontend ports default to 3000 and 5173 and can be overridden explicitly.
+- Observed AI mistake: the initial preflight used wildcard network listeners only. Integration testing on macOS showed that an existing IPv4 loopback listener was missed and the dev servers started. The corrected preflight checks IPv4 and IPv6 loopback and wildcard addresses. Regression tests and live occupied-port checks passed for both address families. Port availability is checked before initialization; it can change before the servers bind.
