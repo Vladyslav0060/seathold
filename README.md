@@ -1,13 +1,14 @@
 # SeatHold Lite
 
-Minimal React + Express workspace. T01 provides the application shell and quality gates;
-authentication, shows, seat holds and checkout are planned in TASKS.md.
+Minimal React + Express workspace with SQLite schema and demo data.
+Authentication, show discovery, seat holds and checkout are planned in TASKS.md.
 
-Requires Node.js 24+ and npm. SQLite will use Node's built-in `node:sqlite` in T02;
+Requires Node.js 24+ and npm. SQLite uses Node's built-in `node:sqlite`;
 no Docker or database server is required.
 
 ```sh
 npm install
+npm run db:init
 npm run dev
 ```
 
@@ -17,7 +18,29 @@ Open http://localhost:5173. The API runs at http://localhost:3000;
 
 Optional: copy `.env.example` to `.env` to override API settings. Keep port 3000
 when using the default Vite proxy, or update its target in `apps/web/vite.config.ts`.
-`DATABASE_PATH` is reserved for T02; no database is created in T01.
+`DATABASE_PATH` defaults to `../../.data/seathold.sqlite`, resolved relative to
+`apps/api` independently of the current working directory. Absolute paths also work.
+Initialization is explicit: `npm run db:init` creates parent directories, runs versioned
+SQL migrations and seeds the database. Repeating it preserves existing data and dates.
+The API shell does not yet query the database.
+
+Demo credentials (login API arrives in T03):
+
+| Email | Password |
+| --- | --- |
+| alice@example.com | AliceDemo123! |
+| bob@example.com | BobDemo123! |
+
+Passwords are stored as salted scrypt hashes (`scrypt:<hex salt>:<hex key>`, 64-byte key,
+Node default parameters). The seed creates one demo venue, 100 physical seats in rows
+1–10 and columns 1–10, 50 English-named shows in Polish cities, and 100 available seats
+per show. IDs and catalogue generation are stable; salts are random. Dates span days
+1–30 after the first initialization's UTC calendar date at 19:00 UTC. Demo Hall is a
+shared synthetic layout for all cities, rather than a real venue address.
+
+Database timestamps are UTC Unix milliseconds. Time-dependent services take a `Clock`
+(`now(): Date`); `systemClock` supplies production time and `FakeClock` advances without
+waiting in tests. Seed generation receives this dependency explicitly.
 
 ```sh
 npm run build
@@ -26,7 +49,8 @@ npm run typecheck
 npm run lint
 ```
 
-The health endpoint is covered by Vitest + Supertest. Build outputs live in each
+Vitest covers schema constraints, persisted seed data, initialization idempotency,
+seed rollback, the fake clock and the health endpoint (Supertest). Build outputs live in each
 app's ignored `dist/` directory. After building, `npm start -w @seathold/api`
 runs the API; `npm run preview -w @seathold/web` previews the frontend build.
 

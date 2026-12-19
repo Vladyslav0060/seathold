@@ -1,6 +1,6 @@
 # SeatHold Lite — decisions
 
-Status: T01 complete. SQLite was explicitly confirmed by the user during T01; persistence implementation begins in T02.
+Status: T02 implementation verified. SQLite was explicitly confirmed by the user during T01.
 
 ## 1. Seat ownership and locking
 
@@ -31,4 +31,13 @@ Record a real AI mistake here when observed: original behavior, how review or a 
 
 ## Workspace handoff
 
-T01 uses npm workspaces `apps/api` and `apps/web`. The original empty `backend/` and `frontend/` directories are unused. SQLite schema, seed data and contention handling remain T02/T04 work.
+T01 uses npm workspaces `apps/api` and `apps/web`. The original empty `backend/` and `frontend/` directories are unused.
+
+## T02 — seed and time conventions
+
+- User choice: generate events over the next 30 days from first initialization; use English event names, Polish cities and Alice/Bob demo logins.
+- Chosen: days 1–30 after the injected clock's UTC calendar date at 19:00 UTC; stable IDs; a transactional seed marker prevents later runs from changing dates or duplicating data. Store timestamps as UTC Unix milliseconds.
+- Trade-off: the demo catalogue eventually becomes historical; normal initialization deliberately preserves it. Demo Hall is one synthetic seat layout reused across cities.
+- Use salted scrypt hashes for seeded passwords, with the stored format documented in README for T03. Login/session behavior remains T03 work.
+- Schema migrations and seed writes each use a short `BEGIN IMMEDIATE` transaction. Foreign keys, unique originating hold per booking and exclusive seat ownership constraints support later reservation services; runtime expiry and checkout validation remain T04/T05 work.
+- Verification: database smoke tests passed (5 tests); complete suite passed (6 tests); build, type-check and lint passed. Two real `npm run db:init` invocations succeeded. Local HTTP tests and the tsx CLI required running outside the sandbox to open local sockets; this was an environment restriction, not an application failure.
