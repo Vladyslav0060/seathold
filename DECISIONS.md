@@ -31,6 +31,8 @@ Use one task per session, focused verification and a truthful handoff in `TASKS.
 Record a real AI mistake here when observed: original behavior, how review or a test exposed it, the fix and verification.
 - T01 observed mistake: the assistant followed stale PostgreSQL instructions, adding Compose despite the user's intended SQLite choice. The user caught the mismatch before any database implementation. Fix: remove Compose and align TASKS.md, AGENTS.md and this decision with SQLite; verify no PostgreSQL runtime configuration remains.
 - T04 observed mistake: the initial configuration change read `HOLD_DURATION_SECONDS` in the API listener but omitted it from Turbo's strict-mode environment allowlist. Inspection of `turbo.json` caught the omission. Fix: pass the variable through to the dev task. The Turbo dry run confirmed the shell override reaches the task, and a live built-API check verified the configured duration in the database.
+- T10 observed mistake: the first shadcn CLI invocation used the generated style name (`radix-nova`) as the preset name. The CLI rejected it. Fix: use `--base radix --preset nova`; initialization succeeded and generated the intended neutral Radix Nova configuration. Build and browser verification passed.
+- T06 observed mistake: the initial seat grid used a 340px minimum width, causing the tenth column to be partially hidden at a 390px mobile viewport. Browser screenshot inspection exposed the issue. Fix: reduce the minimum grid width to 288px and keep horizontal scrolling available for narrower viewports. A repeated browser flow and screenshot confirmed all ten columns fit at 390px without document overflow.
 
 ## Workspace handoff
 

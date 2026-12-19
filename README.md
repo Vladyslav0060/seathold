@@ -1,7 +1,8 @@
 # SeatHold Lite
 
 React + Express workspace with SQLite, demo data, authentication, show discovery, atomic seat holds,
-mock checkout and user-scoped bookings. The frontend flow is planned in TASKS.md.
+mock checkout and user-scoped bookings, with a React interface for signing in, discovering shows,
+selecting seats, completing mock checkout and viewing bookings.
 
 Requires Node.js 24+ and npm. SQLite uses Node's built-in `node:sqlite`;
 no Docker or database server is required.
@@ -68,7 +69,10 @@ Reservation writes use explicit SQL and short SQLite write transactions.
 
 ## Frontend setup
 
-The minimal router renders `/` and `/about`. The application flows are implemented in T06.
+Sign in at `/login`, browse and filter `/shows`, choose seats and checkout at `/shows/:showId`,
+and view your confirmed tickets at `/bookings`. The browser retains the session and active hold
+metadata in tab-scoped session storage. Sign out from the navigation bar to switch accounts.
+The countdown displays the server's hold expiry; the server decides whether payment can succeed.
 Shared UI components live in `apps/web/src/components/ui`. The `@/*` alias maps to
 `apps/web/src/*` in TypeScript and Vite. Add components through the shadcn CLI
 from the repository root, for example:
