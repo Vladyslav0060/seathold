@@ -61,7 +61,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | --- | --- | --- | --- | --- | --- |
 | T01 | DONE | P0 | Repository foundation and quality gates | 1 hour | None |
 | T02 | DONE | P0 | Database schema, seed data and controllable clock | 1–1.5 hours | T01 |
-| T03 | IN_PROGRESS | P0 | Authentication and show discovery API | 1–1.5 hours | T02 |
+| T03 | DONE | P0 | Authentication and show discovery API | 1–1.5 hours | T02 |
 | T04 | TODO | P0 | Atomic seat hold and expiry engine | 1.5–2 hours | T02, T03 |
 | T05 | TODO | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
 | T06 | TODO | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05 |
@@ -172,6 +172,15 @@ Provide the minimum secure identity boundary and searchable show catalogue.
 - `GET /shows` supports the four required filters and combinations of them.
 - Filtering behavior and date boundaries have focused API tests.
 - API contracts are briefly documented in code or README notes.
+
+**Handoff**
+
+- Status: DONE
+- Last verified commit: `2e2c896` (implementation; final status recorded in the following documentation commit).
+- Completed: login for both seeded users with existing salted scrypt hashes; persisted 24-hour opaque bearer sessions storing only token hashes; server-derived identity and protected `GET /me`; public `GET /shows` with literal name search, type, city and inclusive UTC date filters; strict Zod input validation and consistent JSON errors; app factory with injected database/Clock; startup migrations and connection shutdown; documented API contracts.
+- Remaining: none for T03; next task is T04. Frontend login/logout stays in T06; sessions have no refresh, server logout or background cleanup.
+- Verification: `npm install zod -w @seathold/api` succeeded (0 vulnerabilities); `npm test` passed (41 tests, 2 files); `npm run typecheck`, `npm run build`, `npm run lint` and `git diff --check` passed. Tests cover both users, failed/missing/invalid credentials, exact session expiry, identity injection, persistence across database reopen, populated v1 migration, individual/combined filters, literal search, invalid input and inclusive UTC boundaries.
+- Known issue: none in application checks. GitHub CLI is not installed; PR publication is handled separately after the task commits.
 
 **Dependencies:** T02.
 
