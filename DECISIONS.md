@@ -21,8 +21,9 @@ Status: T02 implementation verified. SQLite was explicitly confirmed by the user
 
 - Considered: trusting payment success alone; validating ownership and expiration during confirmation.
 - Chosen: confirm only an owned, unexpired hold inside the booking transaction. Reject late success; return the existing booking on repeated successful checkout.
-- Trade-off: mock payment stays simple. Real payment reconciliation and refunds are outside this MVP.
-- Evidence pending: expired-hold, authorization and idempotency tests in T05/T07.
+- Trade-off: mock payment stays simple. A real integration would void or refund a successful payment received after expiry. Payment reconciliation and refunds are outside this MVP.
+- T05 checks ownership under `BEGIN IMMEDIATE`, then returns an existing confirmed booking on successful retries, even after the original hold expires. For active holds, the injected clock determines eligibility. Failure leaves an eligible hold unchanged; a failure on a confirmed hold returns `HOLD_ALREADY_CONFIRMED`. Expired holds remain eligible for lazy reclamation and payment returns `HOLD_EXPIRED`; missing and foreign holds share `HOLD_NOT_FOUND`. The booking, seat ownership transfer and hold confirmation commit together, using the existing schema and unique booking per hold. Booking reads filter by the authenticated owner.
+- Verification: seven focused API tests passed, including payment at the exact expiry boundary, late payment after another buyer acquires and buys the seat, overlapping success requests, retry after expiry, user isolation and rollback after a forced confirmation failure. The full suite passed (69 tests); build, type-check and lint passed.
 
 ## 4. AI workflow and review evidence
 

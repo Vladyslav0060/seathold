@@ -63,7 +63,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T02 | DONE | P0 | Database schema, seed data and controllable clock | 1–1.5 hours | T01 |
 | T03 | DONE | P0 | Authentication and show discovery API | 1–1.5 hours | T02 |
 | T04 | DONE | P0 | Atomic seat hold and expiry engine | 1.5–2 hours | T02, T03 |
-| T05 | TODO | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
+| T05 | DONE | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
 | T06 | TODO | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05 |
 | T07 | TODO | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
 | T08 | TODO | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
@@ -253,6 +253,15 @@ Complete the reservation lifecycle with mock payment and server-enforced ownersh
 - One user cannot access or list another user's holds/bookings.
 - Booking response includes show, seats, booking time and status.
 - Focused API/service tests cover happy path, payment failure, late payment and ownership.
+
+**Handoff**
+
+- Status: DONE
+- Last verified commit: `0d71851` (implementation; final status recorded in the following documentation commit).
+- Completed: authenticated mock payment and user-scoped bookings endpoints; ownership and expiry validation under `BEGIN IMMEDIATE`; atomic booking, seat sale and hold confirmation; successful retry returns the original booking; failure preserves an active hold; stable errors and documented API contracts. Existing SQLite schema retained.
+- Remaining: none for T05. Next task is T06; the required 50-buyer contention test remains T07.
+- Verification: `npm test -- apps/api/src/bookings.test.ts` passed (7 tests); `npm test` passed (69 tests, 5 files); `npm run build`, `npm run typecheck`, `npm run lint`, `git diff --check` and staged diff check passed. Tests cover server-time payment eligibility, expiry before and after reclamation, multi-seat confirmation, overlapping and repeated success, failure and retry, owner isolation, strict input/auth validation, foreign keys and rollback after a forced confirmation failure.
+- Known issue: none.
 
 **Dependencies:** T04.
 

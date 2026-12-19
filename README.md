@@ -1,7 +1,7 @@
 # SeatHold Lite
 
-React + Express workspace with SQLite, demo data, authentication, show discovery and atomic seat holds.
-Checkout and the frontend flow are planned in TASKS.md.
+React + Express workspace with SQLite, demo data, authentication, show discovery, atomic seat holds,
+mock checkout and user-scoped bookings. The frontend flow is planned in TASKS.md.
 
 Requires Node.js 24+ and npm. SQLite uses Node's built-in `node:sqlite`;
 no Docker or database server is required.
@@ -56,7 +56,7 @@ npm run lint
 
 Vitest covers schema constraints and upgrades, persisted seed data, initialization idempotency,
 seed rollback, the fake clock, authentication, catalogue filtering, atomic holds, expiry,
-and two competing acquisitions using independent SQLite connections. Build outputs live in each
+two competing acquisitions using independent SQLite connections, checkout and booking ownership. Build outputs live in each
 app's ignored `dist/` directory. After building, `npm start -w @seathold/api`
 runs the API; `npm run preview -w @seathold/web` previews the frontend build.
 
@@ -106,6 +106,21 @@ without database details.
   `401 UNAUTHORIZED` for both seat endpoints.
   The service releases all seats of affected expired holds within the acquisition
   transaction. Reads calculate availability without mutating stored holds.
+- `POST /holds/:holdId/pay` — requires a bearer token. Body `{"result":"success"}` or
+  `{"result":"failure"}`. Success returns `200` with `{result: "success", booking}`.
+  The booking, sold seats and confirmed hold are committed in one write transaction.
+  Failure for an active, unexpired hold returns `200` with `{result: "failure"}` and
+  preserves the hold and its original expiry. Repeating a successful checkout returns
+  the original booking even after the initial expiry; a failure on a confirmed hold
+  returns `409 HOLD_ALREADY_CONFIRMED`. Expired holds return `409 HOLD_EXPIRED` at
+  and after expiry. Missing and other users' holds both return `404 HOLD_NOT_FOUND`.
+  In a real payment integration, a late payment would need to be voided or refunded.
+- `GET /me/bookings` — requires a bearer token. Returns `{bookings: [...]}` for the
+  authenticated owner, newest first (ID breaks ties). Each booking has
+  `{id, holdId, status: "confirmed", bookedAt, show: {id, name, type, city, startsAt},
+  seats: [{id, rowNumber, seatNumber}]}`. Seats are ordered by row and seat number.
+  An empty result is `{bookings: []}`. Both checkout endpoints reject supplied identity
+  fields and return `401 UNAUTHORIZED` for missing or invalid authentication.
 
 All response timestamps are ISO 8601 UTC strings. Sessions last 24 hours and persist across
 API restarts. Only SHA-256 token hashes are stored; bearer tokens are returned only at login.
@@ -119,6 +134,8 @@ curl -s http://localhost:3000/me -H 'Authorization: Bearer <token-from-login>'
 curl -s 'http://localhost:3000/shows?search=concert&type=concert&city=Warsaw&dateFrom=2030-01-01&dateTo=2030-01-31'
 curl -s http://localhost:3000/shows/show-01/seats -H 'Authorization: Bearer <token-from-login>'
 curl -s http://localhost:3000/holds -H 'Authorization: Bearer <token-from-login>' -H 'Content-Type: application/json' --data '{"showId":"show-01","seatIds":["seat-1-1","seat-1-2"]}'
+curl -s 'http://localhost:3000/holds/<hold-id>/pay' -H 'Authorization: Bearer <token-from-login>' -H 'Content-Type: application/json' --data '{"result":"success"}'
+curl -s http://localhost:3000/me/bookings -H 'Authorization: Bearer <token-from-login>'
 ```
 
 The date example is illustrative: use dates from your seeded catalogue.
