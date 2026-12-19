@@ -1,0 +1,20 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "tasks": {
+    "dev:check": {
+      "cache": false,
+      "passThroughEnv": ["PORT", "WEB_PORT"]
+    },
+    "db:init": {
+      "dependsOn": ["dev:check"],
+      "cache": false,
+      "passThroughEnv": ["DATABASE_PATH"]
+    },
+    "dev": {
+      "dependsOn": ["@seathold/api#db:init"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["PORT", "WEB_PORT", "DATABASE_PATH"]
+    }
+  }
+}

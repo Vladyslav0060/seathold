@@ -8,16 +8,19 @@ no Docker or database server is required.
 
 ```sh
 npm install
-npm run db:init
 npm run dev
 ```
 
-Open http://localhost:5173. The API runs at http://localhost:3000;
+Turborepo checks the development ports, initializes SQLite, and then starts the API
+and frontend in watch mode. Open http://localhost:5173. The API runs at http://localhost:3000 by default;
 `GET /health` returns `{"status":"ok"}`. Vite proxies `/api/*` to the API
 (for example `/api/health`). Both processes stop with Ctrl+C.
 
-Optional: copy `.env.example` to `.env` to override API settings. Keep port 3000
-when using the default Vite proxy, or update its target in `apps/web/vite.config.ts`.
+Optional: copy `.env.example` to `.env` to override API settings. Vite automatically
+uses the configured `PORT` for its API proxy. `WEB_PORT` defaults to 5173 and can
+be overridden for a second local checkout. Shell
+environment variables take precedence over `.env`. If a port is unavailable or invalid,
+development startup fails with an error.
 `DATABASE_PATH` defaults to `../../.data/seathold.sqlite`, resolved relative to
 `apps/api` independently of the current working directory. Absolute paths also work.
 Initialization is explicit: `npm run db:init` creates parent directories, runs versioned

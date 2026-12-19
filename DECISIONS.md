@@ -48,3 +48,7 @@ T01 uses npm workspaces `apps/api` and `apps/web`. The original empty `backend/`
 - Considered: JWT and HttpOnly cookie sessions. Opaque bearer sessions avoid signing-key configuration and fit the planned API client; clients must protect tokens. Refresh, server logout and cleanup are outside T03.
 - Catalogue is public. Combine literal name substring search, exact type/city and inclusive UTC calendar dates; use a next-day exclusive upper SQL boundary. SQLite ASCII case folding matches the English seed names; full Unicode search is outside the MVP.
 - Verification: 41 tests passed, including session persistence, exact expiry, populated v1 upgrade and date boundaries; build, type-check and lint passed.
+## T09 — development startup
+
+- Chosen: Turbo runs a port preflight and the existing SQLite migration/seed command before both persistent development tasks. These tasks are uncached because they depend on local state. The API and frontend ports default to 3000 and 5173 and can be overridden explicitly.
+- Observed AI mistake: the initial preflight used wildcard network listeners only. Integration testing on macOS showed that an existing IPv4 loopback listener was missed and the dev servers started. The corrected preflight checks IPv4 and IPv6 loopback and wildcard addresses. Regression tests and live occupied-port checks passed for both address families. Port availability is checked before initialization; it can change before the servers bind.
