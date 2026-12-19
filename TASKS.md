@@ -59,7 +59,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 
 | ID | Status | Priority | Task | Timebox | Depends on |
 | --- | --- | --- | --- | --- | --- |
-| T01 | IN_PROGRESS | P0 | Repository foundation and quality gates | 1 hour | None |
+| T01 | DONE | P0 | Repository foundation and quality gates | 1 hour | None |
 | T02 | TODO | P0 | Database schema, seed data and controllable clock | 1–1.5 hours | T01 |
 | T03 | TODO | P0 | Authentication and show discovery API | 1–1.5 hours | T02 |
 | T04 | TODO | P0 | Atomic seat hold and expiry engine | 1.5–2 hours | T02, T03 |
@@ -102,9 +102,10 @@ Create the smallest runnable full-stack workspace and establish commands that al
 
 **Handoff**
 
-- Status: IN_PROGRESS
+- Status: DONE
+- Last verified commit: `db944cc` (foundation; final status recorded in the following documentation commit).
 - Completed: npm workspaces for React/Vite and Express; strict TypeScript; health endpoint and Supertest test; root quality gates; SQLite setup documentation and ignored database artifacts.
-- Remaining: create and verify the initial Git commit, then mark T01 DONE.
+- Remaining: none for T01; next task is T02.
 - Verification: `npm install` succeeded (0 vulnerabilities); `npm run build`, `npm run typecheck`, `npm run lint` passed; `npm test` passed (1 test); `npm run dev` started both apps; browser rendered the React shell; `curl --fail --silent http://localhost:3000/health` and `curl --fail --silent http://localhost:5173/api/health` returned `{"status":"ok"}`; `git check-ignore` confirmed dependencies, build output, .env and SQLite artifacts are ignored.
 - Known issue: local HTTP tests/dev require permission to bind ports in the Codex sandbox. No application failures remain. SQLite implementation begins in T02.
 

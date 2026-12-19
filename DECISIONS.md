@@ -1,6 +1,6 @@
 # SeatHold Lite — decisions
 
-Status: T01 in progress. SQLite was explicitly confirmed by the user during T01; persistence implementation begins in T02.
+Status: T01 complete. SQLite was explicitly confirmed by the user during T01; persistence implementation begins in T02.
 
 ## 1. Seat ownership and locking
 
