@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "npm@11.17.0",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -11,14 +12,14 @@
   ],
   "scripts": {
     "db:init": "npm run db:init -w @seathold/api",
-    "dev": "concurrently --kill-others --names api,web \"npm run dev -w @seathold/api\" \"npm run dev -w @seathold/web\"",
+    "dev": "turbo run dev",
     "build": "npm run build --workspaces",
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces",
     "lint": "npm run lint -w @seathold/web"
   },
   "devDependencies": {
-    "concurrently": "^10.1.0",
+    "turbo": "^2.11.17",
     "vitest": "^5.1.2"
   }
 }
