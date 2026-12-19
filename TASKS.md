@@ -61,7 +61,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | --- | --- | --- | --- | --- | --- |
 | T01 | DONE | P0 | Repository foundation and quality gates | 1 hour | None |
 | T02 | DONE | P0 | Database schema, seed data and controllable clock | 1–1.5 hours | T01 |
-| T03 | TODO | P0 | Authentication and show discovery API | 1–1.5 hours | T02 |
+| T03 | IN_PROGRESS | P0 | Authentication and show discovery API | 1–1.5 hours | T02 |
 | T04 | TODO | P0 | Atomic seat hold and expiry engine | 1.5–2 hours | T02, T03 |
 | T05 | TODO | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
 | T06 | TODO | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05 |

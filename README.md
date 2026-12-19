@@ -1,7 +1,7 @@
 # SeatHold Lite
 
-Minimal React + Express workspace with SQLite schema and demo data.
-Authentication, show discovery, seat holds and checkout are planned in TASKS.md.
+React + Express workspace with SQLite, demo data, authentication and show discovery APIs.
+Seat holds, checkout and the frontend flow are planned in TASKS.md.
 
 Requires Node.js 24+ and npm. SQLite uses Node's built-in `node:sqlite`;
 no Docker or database server is required.
@@ -22,9 +22,9 @@ when using the default Vite proxy, or update its target in `apps/web/vite.config
 `apps/api` independently of the current working directory. Absolute paths also work.
 Initialization is explicit: `npm run db:init` creates parent directories, runs versioned
 SQL migrations and seeds the database. Repeating it preserves existing data and dates.
-The API shell does not yet query the database.
+The API opens the database and applies pending migrations at startup; it does not seed automatically.
 
-Demo credentials (login API arrives in T03):
+Demo credentials:
 
 | Email | Password |
 | --- | --- |
@@ -49,8 +49,8 @@ npm run typecheck
 npm run lint
 ```
 
-Vitest covers schema constraints, persisted seed data, initialization idempotency,
-seed rollback, the fake clock and the health endpoint (Supertest). Build outputs live in each
+Vitest covers schema constraints and upgrades, persisted seed data, initialization idempotency,
+seed rollback, the fake clock, authentication and catalogue filtering (Supertest). Build outputs live in each
 app's ignored `dist/` directory. After building, `npm start -w @seathold/api`
 runs the API; `npm run preview -w @seathold/web` previews the frontend build.
 
@@ -61,3 +61,41 @@ Future database services will use explicit SQL and short SQLite write transactio
 
 Setup references: [Vite scaffolding](https://vite.dev/guide/),
 [Express installation](https://expressjs.com/en/5x/starter/installing/).
+
+## API contracts
+
+Paths below are API paths; through Vite, prefix them with `/api`.
+Requests and responses use JSON. Errors have the shape
+`{"error":{"code":"INVALID_INPUT","message":"Invalid request input"}}`.
+Unknown/repeated query parameters and unknown body fields are rejected (`400`),
+as are invalid JSON, dates and filter values. Unexpected failures return `500`
+without database details.
+
+- `POST /auth/login` — body `{"email":"alice@example.com","password":"AliceDemo123!"}`.
+  Returns `200` with `{token, expiresAt, user: {id, email}}`. Email matching is case-insensitive;
+  passwords are exact. Wrong credentials return `401 INVALID_CREDENTIALS`.
+- `GET /me` — requires `Authorization: Bearer <token>`; returns `{id, email}`.
+  Identity comes solely from the server session; body/query `userId` is rejected.
+  Missing, malformed, unknown or expired tokens return `401 UNAUTHORIZED`.
+- `GET /shows` — public; returns `{shows: [{id, name, type, city, startsAt}]}`,
+  ordered by start time then ID, without pagination. An empty result is `{shows: []}`.
+  Optional filters combine with AND: `search` (literal substring, ASCII case-insensitive
+  for the English catalogue; `%` and `_` are literal), `type` (`concert`, `theatre`, `cinema`),
+  `city` (exact, case-sensitive), `dateFrom` and `dateTo` (real `YYYY-MM-DD` dates).
+  Dates include the whole UTC calendar day; either bound may be omitted, and the lower
+  bound must not exceed the upper. Text filters are trimmed, non-empty and at most 200 characters.
+
+All response timestamps are ISO 8601 UTC strings. Sessions last 24 hours and persist across
+API restarts. Only SHA-256 token hashes are stored; bearer tokens are returned only at login.
+Expiry uses the injected server Clock, including rejection exactly at `expiresAt`.
+There is no refresh, server logout or background cleanup in T03. Clients can discard a token;
+it remains valid until expiry. Registration and password reset are outside the MVP.
+
+```sh
+curl -s http://localhost:3000/auth/login -H 'Content-Type: application/json' --data '{"email":"alice@example.com","password":"AliceDemo123!"}'
+curl -s http://localhost:3000/me -H 'Authorization: Bearer <token-from-login>'
+curl -s 'http://localhost:3000/shows?search=concert&type=concert&city=Warsaw&dateFrom=2030-01-01&dateTo=2030-01-31'
+```
+
+The date example is illustrative: use dates from your seeded catalogue.
+`createApp({db, clock})` keeps HTTP construction separate from the listener and supports isolated tests.
