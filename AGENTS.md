@@ -20,6 +20,15 @@ Mark a task DONE only when every Definition of Done item is satisfied.
 - Confirm payment only for an unexpired hold owned by the authenticated user, in the same transaction that creates the booking.
 - Keep repeated successful checkout idempotent and bookings scoped to their owner.
 
+## UI & shadcn/ui rules
+
+- Используем shadcn/ui + Tailwind CSS (v4).
+- Используй shadcn MCP для поиска компонентов, документации и примеров.
+- Всегда проверяй `components.json` для актуальных алиасов (`@/components/ui`, `@/lib/utils`).
+- Перед созданием нового UI-элемента проверяй, установлен ли он уже в `src/components/ui` (или `components/ui`). Держи компоненты простыми.
+- Если компонента нет — устанавливай его командой `npx shadcn@latest add <name>`, а не пиши вручную с нуля.
+- Не редактируй базовые файлы в `components/ui`, если об этом не просили; лучше делай обёртки или передавай `className`.
+
 ## Delivery
 
 Keep the MVP a modular monolith with explicit SQL and small services.

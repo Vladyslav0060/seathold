@@ -19,7 +19,7 @@ is complete and the required tests pass.
 
 ### Stack
 
-- Frontend: React, TypeScript, Vite, React Router.
+- Frontend: React, TypeScript, Vite, React Router, Tailwind CSS v4 and shadcn/ui (setup in T10).
 - Backend: Node.js, TypeScript, Express.
 - Validation: Zod at HTTP boundaries.
 - Database: SQLite via the built-in Node.js `node:sqlite` module and small explicit SQL migrations.
@@ -64,7 +64,8 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T03 | DONE | P0 | Authentication and show discovery API | 1–1.5 hours | T02 |
 | T04 | DONE | P0 | Atomic seat hold and expiry engine | 1.5–2 hours | T02, T03 |
 | T05 | DONE | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
-| T06 | TODO | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05 |
+| T10 | TODO | P0 | Frontend infrastructure and UI setup | 0.5–1 hour | T01, T09 |
+| T06 | TODO | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05, T10 |
 | T07 | TODO | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
 | T08 | TODO | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
@@ -259,7 +260,7 @@ Complete the reservation lifecycle with mock payment and server-enforced ownersh
 - Status: DONE
 - Last verified commit: `0d71851` (implementation; final status recorded in the following documentation commit).
 - Completed: authenticated mock payment and user-scoped bookings endpoints; ownership and expiry validation under `BEGIN IMMEDIATE`; atomic booking, seat sale and hold confirmation; successful retry returns the original booking; failure preserves an active hold; stable errors and documented API contracts. Existing SQLite schema retained.
-- Remaining: none for T05. Next task is T06; the required 50-buyer contention test remains T07.
+- Remaining: none for T05. Next task is T10, followed by T06; the required 50-buyer contention test remains T07.
 - Verification: `npm test -- apps/api/src/bookings.test.ts` passed (7 tests); `npm test` passed (69 tests, 5 files); `npm run build`, `npm run typecheck`, `npm run lint`, `git diff --check` and staged diff check passed. Tests cover server-time payment eligibility, expiry before and after reclamation, multi-seat confirmation, overlapping and repeated success, failure and retry, owner isolation, strict input/auth validation, foreign keys and rollback after a forced confirmation failure.
 - Known issue: none.
 
@@ -267,21 +268,57 @@ Complete the reservation lifecycle with mock payment and server-enforced ownersh
 
 ---
 
+### T10 — Frontend infrastructure and UI setup
+
+**Goal**
+
+Prepare the existing React/Vite workspace for implementing the user flow in T06.
+
+**Implementation notes**
+
+- Install React Router and configure basic routing with a minimal working App.
+- Install Tailwind CSS v4 and initialize shadcn/ui in `apps/web` with a neutral light theme and Radix UI.
+- Configure `components.json` and matching `@/*` aliases in TypeScript and Vite.
+- Configure the [shadcn MCP server for Codex](https://ui.shadcn.com/docs/mcp#codex), verify registry access and follow the UI rules in `AGENTS.md`.
+- Use shadcn MCP to find components and examples. Install a representative component with the shadcn CLI and render it to verify the setup.
+- Remove obsolete styles, placeholder content and unused boilerplate. Preserve the existing Vite API proxy and Turborepo startup workflow.
+- Update the frontend setup notes and npm lockfile as needed. User-facing pages belong to T06.
+
+**Definition of Done**
+
+- The frontend and API start together with `npm run dev`, and the frontend API proxy still works.
+- React Router renders the minimal App and navigation works.
+- Tailwind CSS v4 utilities and an installed shadcn/ui component render correctly.
+- `components.json` and TypeScript/Vite aliases resolve the generated UI components and utilities.
+- The shadcn MCP server is connected and can retrieve registry components or documentation.
+- Obsolete styles, placeholder content and unused boilerplate are removed.
+- The UI & shadcn/ui rules are documented in `AGENTS.md`.
+- `npm run build`, `npm test`, `npm run typecheck` and `npm run lint` pass.
+- A commit and PR from `feature/T10-frontend-setup` to `main` record the implementation and verified results.
+
+**Dependencies:** T01 and T09.
+
+---
+
 ### T06 — Frontend end-to-end user flow
 
 **Goal**
 
-Expose every mandatory capability through a plain, reliable React interface.
+Expose every mandatory capability through the React interface prepared in T10.
 
 **Implementation notes**
 
-- Add pages/routes for login, shows, show seats/checkout and My Bookings.
+- Implement a typed API client for the existing API, including bearer authentication and error handling.
+- Add login/logout, session handling and protected routes.
+- Add pages/routes for login, shows, show seats/checkout and My Bookings using the UI stack configured in T10.
 - Implement show search and filters; synchronize them with API parameters.
 - Render the 100-seat grid with accessible labels and four distinct states.
 - Allow multi-seat selection, submit a hold and display backend conflict feedback.
 - Render a countdown from server `expiresAt`; disable payment at zero and refresh authoritative state.
-- Add mock success/failure payment actions and clear result states.
-- Prefer simple CSS over a design system; avoid spending time on animation.
+- Add mock success/failure payment actions, clear result states and retry after a failed payment while the hold is valid.
+- Display the authenticated user's bookings with show details, seats, booking time and status.
+- Provide loading, empty and error states and responsive layouts using shadcn/ui and Tailwind CSS.
+- Verify the end-to-end flow with both seeded users, including conflicts, expiry, payment and booking ownership.
 
 **Definition of Done**
 
@@ -290,11 +327,13 @@ Expose every mandatory capability through a plain, reliable React interface.
 - Available seats are selectable; other users' held seats and sold seats are not.
 - A successful hold displays selected seats and a countdown.
 - Expiry and `409` conflicts are understandable and recoverable without a page reload.
+- Failed mock payment can be retried while the hold is valid.
 - Successful mock payment appears in My Bookings.
+- Both users see only their own bookings.
 - Empty, loading and error states exist for the main screens.
 - Keyboard focus and seat labels make the grid minimally accessible.
 
-**Dependencies:** T03, T04 and T05.
+**Dependencies:** T03, T04, T05 and T10.
 
 ---
 
@@ -500,6 +539,7 @@ feat: add database schema and deterministic seed data
 feat: add authentication and show discovery
 feat: implement atomic seat holds and expiry
 feat: add mock checkout and user bookings
+chore: configure frontend routing and UI infrastructure
 feat: build SeatHold user flow
 test: verify concurrent holds and deterministic expiry
 docs: document decisions, setup and cut scope
