@@ -65,7 +65,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T04 | DONE | P0 | Atomic seat hold and expiry engine | 1.5–2 hours | T02, T03 |
 | T05 | DONE | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
 | T10 | DONE | P0 | Frontend infrastructure and UI setup | 0.5–1 hour | T01, T09 |
-| T06 | IN_PROGRESS | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05, T10 |
+| T06 | DONE | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05, T10 |
 | T07 | TODO | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
 | T08 | TODO | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
@@ -341,6 +341,15 @@ Expose every mandatory capability through the React interface prepared in T10.
 - Both users see only their own bookings.
 - Empty, loading and error states exist for the main screens.
 - Keyboard focus and seat labels make the grid minimally accessible.
+
+**Handoff**
+
+- Status: DONE
+- Last verified commit: `cc8a6ee` (implementation; final status recorded in the following documentation commit).
+- Completed: typed API client, tab-scoped session and hold metadata, protected routes, login/logout, catalogue filters, accessible 10×10 seat grid, multi-seat holds, conflict recovery, countdown and expiry refresh, mock payment and owner-scoped bookings. Added generated shadcn components through the CLI; verified registry search and examples using shadcn MCP. Restored the verified T10 handoff that was missing from the merged `main`.
+- Remaining: none for T06. Next task is T07.
+- Verification: `npm run build`, `npm run typecheck`, `npm run lint`, `git diff --check` and staged diff check passed; `npm test` passed (69 tests, 5 files). Clean-copy `npm ci` passed (0 vulnerabilities); `PORT=30317 WEB_PORT=5186 DATABASE_PATH=/private/tmp/seathold-t06-verify-2.sqlite HOLD_DURATION_SECONDS=15 npm run dev` started both applications. Playwright with two independent browser contexts verified protected redirects, both logins/logout, invalid credentials, all combined filters, empty results and invalid dates, 100 accessible seats and keyboard selection, atomic 409 conflict recovery, failed payment with retry, hold restoration after reload, successful payment, sold seats, owner-isolated bookings, expiry and reacquisition, mobile layout at 390px, loading/error states with retry and 401 redirect. Browser reported no JavaScript errors.
+- Known issue: lint exits successfully with two warnings for variant exports in generated shadcn Button and Badge components. The existing workspace Vite server was left running; browser verification used a temporary clean copy and separate database. Session and hold metadata are tab-scoped; the API does not expose a list of active holds for recovery across tabs.
 
 **Dependencies:** T03, T04, T05 and T10.
 
