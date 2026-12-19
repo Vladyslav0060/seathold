@@ -5,6 +5,7 @@ import type { Clock } from './clock.js'
 import { createAuth } from './auth.js'
 import { listShows, showFilters } from './shows.js'
 import { createHolds, HoldError } from './holds.js'
+import { createBookings, CheckoutError } from './bookings.js'
 
 const credentials = z.strictObject({
   email: z.email().max(254),
@@ -17,6 +18,7 @@ const holdInput = z.strictObject({
   seatIds: z.array(identifier).min(1).max(100)
     .refine(ids => new Set(ids).size === ids.length, 'Seat IDs must be unique'),
 })
+const paymentInput = z.strictObject({ result: z.enum(['success', 'failure']) })
 
 export function createApp({ db, clock, holdDurationSeconds }: {
   db: DatabaseSync; clock: Clock; holdDurationSeconds?: number
@@ -24,6 +26,7 @@ export function createApp({ db, clock, holdDurationSeconds }: {
   const app = express()
   const auth = createAuth(db, clock)
   const holds = createHolds(db, clock, holdDurationSeconds)
+  const bookings = createBookings(db, clock)
   app.disable('x-powered-by')
   app.set('query parser', 'simple')
   app.use(express.json({ limit: '16kb' }))
@@ -69,6 +72,17 @@ export function createApp({ db, clock, holdDurationSeconds }: {
     const { showId, seatIds } = holdInput.parse(request.body)
     response.status(201).json(holds.acquire(showId, seatIds, response.locals.user.id))
   })
+  app.post('/holds/:holdId/pay', requireAuth, (request, response) => {
+    emptyQuery.parse(request.query)
+    const holdId = identifier.parse(request.params.holdId)
+    const { result } = paymentInput.parse(request.body)
+    response.json(bookings.pay(holdId, response.locals.user.id, result))
+  })
+  app.get('/me/bookings', requireAuth, (request, response) => {
+    emptyQuery.parse(request.query)
+    if (request.body !== undefined) emptyQuery.parse(request.body)
+    response.json({ bookings: bookings.list(response.locals.user.id) })
+  })
   app.use((_request, response) => {
     response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } })
   })
@@ -79,6 +93,9 @@ export function createApp({ db, clock, holdDurationSeconds }: {
       response.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body too large' } })
     } else if (error instanceof HoldError) {
       response.status(error.code === 'SHOW_NOT_FOUND' ? 404 : 409)
+        .json({ error: { code: error.code, message: error.message } })
+    } else if (error instanceof CheckoutError) {
+      response.status(error.code === 'HOLD_NOT_FOUND' ? 404 : 409)
         .json({ error: { code: error.code, message: error.message } })
     } else {
       console.error(error)
