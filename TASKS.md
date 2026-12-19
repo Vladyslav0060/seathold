@@ -67,6 +67,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T06 | TODO | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05 |
 | T07 | TODO | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
 | T08 | TODO | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
+| T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
 
 The official brief is timeboxed to 2–4 hours. The estimates above are safe task ceilings for
 incremental work, not a promise to spend the sum of all timeboxes. With AI assistance, implement
@@ -326,6 +327,36 @@ Make the repository understandable, reproducible and honest about trade-offs.
 - Any incomplete or cut feature is stated explicitly rather than hidden.
 
 **Dependencies:** T01–T07.
+
+---
+
+### T09 — Unified development startup with Turborepo
+
+**Goal**
+
+Run the frontend, API and SQLite initialization with `npm run dev` after installing dependencies.
+
+**Definition of Done**
+
+- Turbo validates ports and initializes the database before either development server starts.
+- Initialization is uncached and idempotent, including with a custom database path.
+- The frontend proxy follows the configured API port, and invalid or occupied ports fail startup.
+- Both servers support hot reload and stop together on Ctrl+C.
+- Existing manual initialization, build, test, typecheck and lint commands remain usable.
+- README and the committed npm lockfile reflect the new startup workflow.
+
+**Handoff**
+
+- Status: DONE
+- Last verified commit: `2a11d58` (implementation; final status recorded in the following documentation commit).
+- Completed: Turbo development task graph, uncached SQLite initialization, strict port preflight, configurable API and frontend ports, and updated startup documentation and lockfile.
+- Remaining: none for T09.
+- Verification: `npm install` succeeded (0 vulnerabilities); `npm run dev -- --dry=json` confirmed `dev:check` -> `db:init` -> parallel API/web dev tasks with caching disabled; `npm test` passed (9 tests), `npm run build`, `npm run typecheck`, `npm run lint`, and `git diff --check` passed. Live integration checks confirmed fresh and repeated initialization (2 users, 50 shows, 1 venue, 100 seats, 5000 show-seat rows), preservation of edited records and seed dates, custom paths and ports, `.env` and shell precedence, direct/proxied health, Vite HMR, API watch restart, Ctrl+C shutdown, invalid and occupied IPv4/IPv6 ports, migration failure preventing both dev servers, and manual `db:init` with an occupied port.
+- Known issue: preflight detects conflicts at check time; another process can claim a port before a server binds. Live socket checks required permission outside the sandbox. The existing API shell is unchanged.
+
+**Dependencies:** T02.
+
+---
 
 ## 5. Minimal repository documentation
 
