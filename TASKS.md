@@ -60,7 +60,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | ID | Status | Priority | Task | Timebox | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | T01 | DONE | P0 | Repository foundation and quality gates | 1 hour | None |
-| T02 | IN_PROGRESS | P0 | Database schema, seed data and controllable clock | 1–1.5 hours | T01 |
+| T02 | DONE | P0 | Database schema, seed data and controllable clock | 1–1.5 hours | T01 |
 | T03 | TODO | P0 | Authentication and show discovery API | 1–1.5 hours | T02 |
 | T04 | TODO | P0 | Atomic seat hold and expiry engine | 1.5–2 hours | T02, T03 |
 | T05 | TODO | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
@@ -135,6 +135,15 @@ Introduce persistent domain data and deterministic time handling before implemen
 - Application services receive time from `Clock`; core logic does not call `Date.now()` directly.
 - Schema-level constraints cover primary keys, foreign keys and important uniqueness rules.
 - Seed and schema smoke tests pass.
+
+**Handoff**
+
+- Status: DONE
+- Last verified commit: `1ce0fdc` (implementation; final status recorded in the following documentation commit).
+- Completed: versioned SQLite schema with foreign keys, uniqueness, exclusive seat ownership and booking/hold owner matching; explicit idempotent `npm run db:init`; 2 salted-scrypt demo credentials, 1 venue, 50 shows, 100 seats and 5000 show-seat rows; injected production/fake clocks; documented UTC timestamps and seed policy selected by the user.
+- Remaining: none for T02; next task is T03 (login/session and show discovery APIs). The current API shell does not query the database yet.
+- Verification: `npm test -- apps/api/src/db/database.test.ts` passed (5 tests); `npm test` passed (6 tests); `npm run typecheck`, `npm run build`, `npm run lint`, `git diff --check` passed; `npm run db:init` succeeded twice; direct SQL confirmed users=2, shows=50, venues=1, seats=100, show_seats=5000 and an empty `PRAGMA foreign_key_check`; `git check-ignore .data/seathold.sqlite` passed. Tests cover persistent data, valid password hashes, unchanged data after reinitialization with a later clock, schema constraint failures and atomic seed rollback/retry.
+- Known issue: sandbox blocks local sockets used by Supertest and the tsx CLI; both commands passed outside the sandbox. No application failures remain. Reservation concurrency verification belongs to T07.
 
 **Dependencies:** T01.
 
