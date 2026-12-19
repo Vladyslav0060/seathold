@@ -7,6 +7,12 @@ Read `DECISIONS.md` when changing database locking, expiration, checkout or AI w
 Work on one task at a time; update its status and handoff with verified results before ending a session.
 Mark a task DONE only when every Definition of Done item is satisfied.
 
+## Git workflow
+
+- Before starting each task from `TASKS.md`, create a separate branch from up-to-date `main` named `feature/T<number>-<short-slug>` (for example, `feature/T02-sqlite-setup`). Commit task changes only on that branch; direct commits to `main` are prohibited.
+- On task completion, open a Pull Request targeting `main` with a brief description of the changes and actual build, test, typecheck and lint results. Explicitly identify any checks that could not be run and explain why.
+- Keep each PR small and atomic, containing only changes directly related to the current task. Exclude unrelated refactoring, fixes and enhancements.
+
 ## Domain guardrails
 
 - Derive user identity from server-side authentication and time from an injected clock.
