@@ -14,7 +14,7 @@
       "dependsOn": ["@seathold/api#db:init"],
       "cache": false,
       "persistent": true,
-      "passThroughEnv": ["PORT", "WEB_PORT", "DATABASE_PATH"]
+      "passThroughEnv": ["PORT", "WEB_PORT", "DATABASE_PATH", "HOLD_DURATION_SECONDS"]
     }
   }
 }

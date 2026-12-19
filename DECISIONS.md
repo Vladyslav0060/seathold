@@ -7,14 +7,15 @@ Status: T02 implementation verified. SQLite was explicitly confirmed by the user
 - Considered: PostgreSQL row locks; SQLite write transactions.
 - Chosen: SQLite via Node.js `node:sqlite`, a local database file and explicit SQL. Acquire the database write lock with `BEGIN IMMEDIATE` before validating and acquiring every requested seat in one transaction. Process seats in stable order.
 - Trade-off: no database server or Docker setup; writes are serialized. Configure busy handling and keep transactions short. T07 must verify contention through independent connections to the same file.
-- Evidence pending: T04 implementation and T07 concurrency tests.
+- T04 uses the existing transaction helper and SQLite busy timeout. Acquisition takes the write lock before reading time or validating target rows, visits sorted seat IDs, and rolls back cleanup and acquisition together if a target is unavailable. The 50-buyer contention test remains T07.
 
 ## 2. Hold expiration
 
 - Considered: scheduled cleanup; lazy expiration during reads and writes.
 - Chosen: evaluate expiration using a server clock; reclaim expired target seats inside the acquisition transaction. Return `expiresAt` for the frontend countdown.
 - Trade-off: expired records can remain stored until accessed; correctness must always use the timestamp, independent of cleanup.
-- Evidence pending: deterministic expiry tests with an injected clock.
+- T04 reads derive availability without mutating the database. Acquisition reclaims the entire expired hold when any of its seats is targeted, preserving the expired hold record for lifecycle checks. Expiry is inclusive at the cutoff (`expires_at <= now`), and the default duration is 300 seconds, configurable at startup.
+- Verification: exact-boundary expiry, complete expiration cleanup, rollback, configurable duration and two parallel competing acquisitions using independent SQLite connections passed in T04. The contention test verified exactly one active hold and both seat assignments in the database.
 
 ## 3. Late payment and repeated checkout
 
@@ -28,6 +29,7 @@ Status: T02 implementation verified. SQLite was explicitly confirmed by the user
 Use one task per session, focused verification and a truthful handoff in `TASKS.md`.
 Record a real AI mistake here when observed: original behavior, how review or a test exposed it, the fix and verification.
 - T01 observed mistake: the assistant followed stale PostgreSQL instructions, adding Compose despite the user's intended SQLite choice. The user caught the mismatch before any database implementation. Fix: remove Compose and align TASKS.md, AGENTS.md and this decision with SQLite; verify no PostgreSQL runtime configuration remains.
+- T04 observed mistake: the initial configuration change read `HOLD_DURATION_SECONDS` in the API listener but omitted it from Turbo's strict-mode environment allowlist. Inspection of `turbo.json` caught the omission. Fix: pass the variable through to the dev task. The Turbo dry run confirmed the shell override reaches the task, and a live built-API check verified the configured duration in the database.
 
 ## Workspace handoff
 
