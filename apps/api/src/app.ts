@@ -4,16 +4,26 @@ import { z } from 'zod'
 import type { Clock } from './clock.js'
 import { createAuth } from './auth.js'
 import { listShows, showFilters } from './shows.js'
+import { createHolds, HoldError } from './holds.js'
 
 const credentials = z.strictObject({
   email: z.email().max(254),
   password: z.string().min(1).max(1024),
 })
 const emptyQuery = z.strictObject({})
+const identifier = z.string().min(1).max(200).refine(value => value.trim() === value)
+const holdInput = z.strictObject({
+  showId: identifier,
+  seatIds: z.array(identifier).min(1).max(100)
+    .refine(ids => new Set(ids).size === ids.length, 'Seat IDs must be unique'),
+})
 
-export function createApp({ db, clock }: { db: DatabaseSync; clock: Clock }) {
+export function createApp({ db, clock, holdDurationSeconds }: {
+  db: DatabaseSync; clock: Clock; holdDurationSeconds?: number
+}) {
   const app = express()
   const auth = createAuth(db, clock)
+  const holds = createHolds(db, clock, holdDurationSeconds)
   app.disable('x-powered-by')
   app.set('query parser', 'simple')
   app.use(express.json({ limit: '16kb' }))
@@ -48,6 +58,17 @@ export function createApp({ db, clock }: { db: DatabaseSync; clock: Clock }) {
   app.get('/shows', (request, response) => {
     response.json({ shows: listShows(db, showFilters.parse(request.query)) })
   })
+  app.get('/shows/:showId/seats', requireAuth, (request, response) => {
+    emptyQuery.parse(request.query)
+    if (request.body !== undefined) emptyQuery.parse(request.body)
+    const showId = identifier.parse(request.params.showId)
+    response.json({ seats: holds.listSeats(showId, response.locals.user.id) })
+  })
+  app.post('/holds', requireAuth, (request, response) => {
+    emptyQuery.parse(request.query)
+    const { showId, seatIds } = holdInput.parse(request.body)
+    response.status(201).json(holds.acquire(showId, seatIds, response.locals.user.id))
+  })
   app.use((_request, response) => {
     response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } })
   })
@@ -56,6 +77,9 @@ export function createApp({ db, clock }: { db: DatabaseSync; clock: Clock }) {
       response.status(400).json({ error: { code: 'INVALID_INPUT', message: 'Invalid request input' } })
     } else if (error?.type === 'entity.too.large') {
       response.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body too large' } })
+    } else if (error instanceof HoldError) {
+      response.status(error.code === 'SHOW_NOT_FOUND' ? 404 : 409)
+        .json({ error: { code: error.code, message: error.message } })
     } else {
       console.error(error)
       response.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } })

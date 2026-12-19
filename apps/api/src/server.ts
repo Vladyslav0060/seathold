@@ -10,7 +10,10 @@ try {
   db.close()
   throw error
 }
-const app = createApp({ db, clock: systemClock })
+const app = createApp({
+  db, clock: systemClock,
+  holdDurationSeconds: Number(process.env.HOLD_DURATION_SECONDS ?? 300),
+})
 const port = Number(process.env.PORT ?? 3000)
 const server = app.listen(port, () => {
   console.log(`SeatHold API listening on http://localhost:${port}`)

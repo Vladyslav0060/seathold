@@ -1,7 +1,7 @@
 # SeatHold Lite
 
-React + Express workspace with SQLite, demo data, authentication and show discovery APIs.
-Seat holds, checkout and the frontend flow are planned in TASKS.md.
+React + Express workspace with SQLite, demo data, authentication, show discovery and atomic seat holds.
+Checkout and the frontend flow are planned in TASKS.md.
 
 Requires Node.js 24+ and npm. SQLite uses Node's built-in `node:sqlite`;
 no Docker or database server is required.
@@ -26,6 +26,8 @@ development startup fails with an error.
 Initialization is explicit: `npm run db:init` creates parent directories, runs versioned
 SQL migrations and seeds the database. Repeating it preserves existing data and dates.
 The API opens the database and applies pending migrations at startup; it does not seed automatically.
+`HOLD_DURATION_SECONDS` defaults to 300 (five minutes) and must be a positive integer
+within the supported timestamp range. It can be set in the shell or `.env`.
 
 Demo credentials:
 
@@ -53,14 +55,15 @@ npm run lint
 ```
 
 Vitest covers schema constraints and upgrades, persisted seed data, initialization idempotency,
-seed rollback, the fake clock, authentication and catalogue filtering (Supertest). Build outputs live in each
+seed rollback, the fake clock, authentication, catalogue filtering, atomic holds, expiry,
+and two competing acquisitions using independent SQLite connections. Build outputs live in each
 app's ignored `dist/` directory. After building, `npm start -w @seathold/api`
 runs the API; `npm run preview -w @seathold/web` previews the frontend build.
 
 `apps/api/src/app.ts` defines HTTP behavior separately from the listener.
 `apps/web` starts from the official Vite React TypeScript template. Both apps use
 strict TypeScript. Root scripts coordinate npm workspaces; npm's lockfile is committed.
-Future database services will use explicit SQL and short SQLite write transactions.
+Reservation writes use explicit SQL and short SQLite write transactions.
 
 Setup references: [Vite scaffolding](https://vite.dev/guide/),
 [Express installation](https://expressjs.com/en/5x/starter/installing/).
@@ -87,6 +90,22 @@ without database details.
   `city` (exact, case-sensitive), `dateFrom` and `dateTo` (real `YYYY-MM-DD` dates).
   Dates include the whole UTC calendar day; either bound may be omitted, and the lower
   bound must not exceed the upper. Text filters are trimmed, non-empty and at most 200 characters.
+- `GET /shows/:showId/seats` — requires a bearer token. Returns
+  `{seats: [{id, rowNumber, seatNumber, state}]}` ordered by row and seat number.
+  States are `available`, `held_by_me`, `held_by_other` and `sold`.
+  Expired holds appear available at and after their expiry timestamp.
+  An unknown show returns `404 SHOW_NOT_FOUND`.
+- `POST /holds` — requires a bearer token. Body
+  `{"showId":"show-01","seatIds":["seat-1-1","seat-1-2"]}`.
+  Accepts 1–100 unique, nonempty seat IDs (at most 200 characters each, without
+  surrounding whitespace), and returns
+  `201` with `{id, showId, seatIds, expiresAt}`. IDs are returned in stable order.
+  If any requested seat does not exist for that show, is actively held (including by
+  the caller), or is sold, the entire operation returns `409 SEAT_UNAVAILABLE`.
+  Unknown shows return `404 SHOW_NOT_FOUND`. Invalid or missing tokens return
+  `401 UNAUTHORIZED` for both seat endpoints.
+  The service releases all seats of affected expired holds within the acquisition
+  transaction. Reads calculate availability without mutating stored holds.
 
 All response timestamps are ISO 8601 UTC strings. Sessions last 24 hours and persist across
 API restarts. Only SHA-256 token hashes are stored; bearer tokens are returned only at login.
@@ -98,7 +117,9 @@ it remains valid until expiry. Registration and password reset are outside the M
 curl -s http://localhost:3000/auth/login -H 'Content-Type: application/json' --data '{"email":"alice@example.com","password":"AliceDemo123!"}'
 curl -s http://localhost:3000/me -H 'Authorization: Bearer <token-from-login>'
 curl -s 'http://localhost:3000/shows?search=concert&type=concert&city=Warsaw&dateFrom=2030-01-01&dateTo=2030-01-31'
+curl -s http://localhost:3000/shows/show-01/seats -H 'Authorization: Bearer <token-from-login>'
+curl -s http://localhost:3000/holds -H 'Authorization: Bearer <token-from-login>' -H 'Content-Type: application/json' --data '{"showId":"show-01","seatIds":["seat-1-1","seat-1-2"]}'
 ```
 
 The date example is illustrative: use dates from your seeded catalogue.
-`createApp({db, clock})` keeps HTTP construction separate from the listener and supports isolated tests.
+`createApp({db, clock, holdDurationSeconds})` keeps HTTP construction separate from the listener and supports isolated tests. The duration is optional.

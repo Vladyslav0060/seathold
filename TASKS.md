@@ -62,7 +62,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T01 | DONE | P0 | Repository foundation and quality gates | 1 hour | None |
 | T02 | DONE | P0 | Database schema, seed data and controllable clock | 1–1.5 hours | T01 |
 | T03 | DONE | P0 | Authentication and show discovery API | 1–1.5 hours | T02 |
-| T04 | TODO | P0 | Atomic seat hold and expiry engine | 1.5–2 hours | T02, T03 |
+| T04 | DONE | P0 | Atomic seat hold and expiry engine | 1.5–2 hours | T02, T03 |
 | T05 | TODO | P0 | Checkout and user-scoped bookings API | 1–1.5 hours | T04 |
 | T06 | TODO | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05 |
 | T07 | TODO | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
@@ -215,6 +215,15 @@ Implement the core invariant: no seat can be held or sold to two buyers, includi
 - Concurrent acquisition cannot create duplicate ownership.
 - Transaction code is isolated in a small hold/reservation service and has no HTTP concerns.
 - Expected conflicts are handled cleanly; unexpected database errors are not disguised as conflicts.
+
+**Handoff**
+
+- Status: DONE
+- Last verified commit: `56a246a` (implementation; final status recorded in the following documentation commit).
+- Completed: authenticated seat layout and hold acquisition endpoints; four seat states; atomic acquisition under `BEGIN IMMEDIATE` in stable seat ID order; complete lazy reclamation of expired target holds; server-derived owner and timestamps; configurable 300-second default; strict input validation and explicit conflict responses; existing schema retained.
+- Remaining: none for T04. Next task is T05; the 50-buyer contention test remains T07.
+- Verification: `npm test` passed (62 tests, 4 files, including 18 new hold tests); `npm run build`, `npm run typecheck`, `npm run lint`, `git diff --check` and staged diff check passed. Tests cover a 100-seat hold, sold/owned/other-held seats, exact expiration, atomic rollback of cleanup and acquisition, unexpected database errors, input and identity validation, and two competing workers using independent connections to one file with exactly one hold and two assigned seats. Turbo dry run with `HOLD_DURATION_SECONDS=2` confirmed environment passthrough. Built API integration using a temporary SQLite file verified that invalid duration 0 fails at startup and duration 7 produces a 7000 ms hold with a matching ISO response.
+- Known issue: the built API integration needed permission to bind a local test socket; it passed outside the sandbox. No application failures remain.
 
 **Dependencies:** T02 and T03.
 
