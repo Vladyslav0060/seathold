@@ -7,7 +7,8 @@ Status: T02 implementation verified. SQLite was explicitly confirmed by the user
 - Considered: PostgreSQL row locks; SQLite write transactions.
 - Chosen: SQLite via Node.js `node:sqlite`, a local database file and explicit SQL. Acquire the database write lock with `BEGIN IMMEDIATE` before validating and acquiring every requested seat in one transaction. Process seats in stable order.
 - Trade-off: no database server or Docker setup; writes are serialized. Configure busy handling and keep transactions short. T07 must verify contention through independent connections to the same file.
-- T04 uses the existing transaction helper and SQLite busy timeout. Acquisition takes the write lock before reading time or validating target rows, visits sorted seat IDs, and rolls back cleanup and acquisition together if a target is unavailable. The 50-buyer contention test remains T07.
+- T04 uses the existing transaction helper and SQLite busy timeout. Acquisition takes the write lock before reading time or validating target rows, visits sorted seat IDs, and rolls back cleanup and acquisition together if a target is unavailable.
+- T07 verification: 50 authenticated buyers submitted competing HTTP requests across five API workers with independent connections to one file-backed database. A synchronized first request on each worker ensures overlapping contenders. Five consecutive focused runs verified exactly one `201`, 49 `409 SEAT_UNAVAILABLE` responses, one active hold belonging to the winner and no partial seat assignment. The dedicated multi-seat conflict test verified that the available seat stayed unassigned. No locking changes were needed.
 
 ## 2. Hold expiration
 
@@ -16,6 +17,7 @@ Status: T02 implementation verified. SQLite was explicitly confirmed by the user
 - Trade-off: expired records can remain stored until accessed; correctness must always use the timestamp, independent of cleanup.
 - T04 reads derive availability without mutating the database. Acquisition reclaims the entire expired hold when any of its seats is targeted, preserving the expired hold record for lifecycle checks. Expiry is inclusive at the cutoff (`expires_at <= now`), and the default duration is 300 seconds, configurable at startup.
 - Verification: exact-boundary expiry, complete expiration cleanup, rollback, configurable duration and two parallel competing acquisitions using independent SQLite connections passed in T04. The contention test verified exactly one active hold and both seat assignments in the database.
+- T07 independently verified that a seat is still held one millisecond before expiration, becomes available exactly at expiration, and can be acquired by another buyer. SQLite retains the expired original hold and records the replacement owner and expiry. Each case uses a newly migrated database and a fixed fake clock.
 
 ## 3. Late payment and repeated checkout
 

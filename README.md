@@ -57,7 +57,16 @@ npm run lint
 
 Vitest covers schema constraints and upgrades, persisted seed data, initialization idempotency,
 seed rollback, the fake clock, authentication, catalogue filtering, atomic holds, expiry,
-two competing acquisitions using independent SQLite connections, checkout and booking ownership. Build outputs live in each
+concurrent acquisitions using independent SQLite connections, checkout and booking ownership.
+The required reservation KPI tests in `apps/api/src/reservation-kpis.test.ts` create a fresh
+file-backed database for each case and 50 distinct authenticated buyers. They submit 50
+competing HTTP requests across five API worker threads and assert exactly one `201` and 49
+`409 SEAT_UNAVAILABLE` responses, with one active hold in SQLite. They also verify seat
+availability and reacquisition at the exact fake-clock expiry boundary and all-or-nothing
+multi-seat acquisition. The focused suite passed five consecutive runs; the full suite
+passed 72 tests from a clean install.
+
+Build outputs live in each
 app's ignored `dist/` directory. After building, `npm start -w @seathold/api`
 runs the API; `npm run preview -w @seathold/web` previews the frontend build.
 
