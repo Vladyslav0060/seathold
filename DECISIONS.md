@@ -31,8 +31,9 @@ MVP architecture and verification record. SQLite was explicitly confirmed by the
 
 Use one task per session. The assistant implements the selected task from `TASKS.md` under the rules in `AGENTS.md`, runs its checks and records the verified handoff. Implementation and handoff commits preserve the review history. The user reviews focused changes and can correct architectural choices before subsequent tasks build on them.
 
-The following are observed mistakes recorded during implementation. Each entry describes the original problem, the detection method and the correction.
+The following are observed mistakes recorded during planning and implementation. Each entry describes the original problem, the detection method and the correction.
 
+- Planning observed mistake: `AGENTS.md` was created before all final decisions had been made. This was overlooked while planning continued in chat, resulting in a deviation from the original plan. The discrepancy was identified during task planning. Fix: `AGENTS.md` was promptly updated and checked against the current plan.
 - T01 observed mistake: the assistant followed stale PostgreSQL instructions, adding Compose despite the user's intended SQLite choice. The user caught the mismatch before any database implementation. Fix: remove Compose and align TASKS.md, AGENTS.md and this decision with SQLite; verify no PostgreSQL runtime configuration remains.
 - T04 observed mistake: the initial configuration change read `HOLD_DURATION_SECONDS` in the API listener but omitted it from Turbo's strict-mode environment allowlist. Inspection of `turbo.json` caught the omission. Fix: pass the variable through to the dev task. The Turbo dry run confirmed the shell override reaches the task, and a live built-API check verified the configured duration in the database.
 - T10 observed mistake: the first shadcn CLI invocation used the generated style name (`radix-nova`) as the preset name. The CLI rejected it. Fix: use `--base radix --preset nova`; initialization succeeded and generated the intended neutral Radix Nova configuration. Build and browser verification passed.
