@@ -29,7 +29,35 @@ describe('database initialization', () => {
     rmSync(directory, { recursive: true, force: true })
   })
 
+  function restoreV4Shows() {
+    // Reconstruct the original catalogue with its deployed v4 type constraint.
+    db.exec(`PRAGMA foreign_keys = OFF;
+      CREATE TABLE shows_v4 (
+        id TEXT PRIMARY KEY NOT NULL,
+        venue_id TEXT NOT NULL REFERENCES venues(id),
+        name TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('concert', 'theatre', 'cinema')),
+        city TEXT NOT NULL,
+        starts_at INTEGER NOT NULL,
+        UNIQUE (id, venue_id)
+      ) STRICT;
+      INSERT INTO shows_v4
+        SELECT id, venue_id,
+          CASE WHEN type = 'sport' THEN replace(name, 'Sports Match', 'Movie Night')
+               WHEN type = 'stand-up' THEN replace(name, 'Comedy Night', 'Movie Night')
+               ELSE name END,
+          CASE WHEN type IN ('sport', 'stand-up') THEN 'cinema' ELSE type END,
+          city, starts_at
+        FROM shows ORDER BY rowid;
+      DROP TABLE shows;
+      ALTER TABLE shows_v4 RENAME TO shows;
+      DELETE FROM migrations WHERE version = 5;
+      PRAGMA foreign_keys = ON;
+    `)
+  }
+
   function restoreV3Seats() {
+    restoreV4Shows()
     db.exec(`DROP INDEX show_seats_ticket_token;
       ALTER TABLE show_seats DROP COLUMN ticket_token;
       DELETE FROM migrations WHERE version = 4;
@@ -80,6 +108,8 @@ describe('database initialization', () => {
     }
     expect(db.prepare('SELECT MIN(starts_at) AS first, MAX(starts_at) AS last FROM shows').get())
       .toEqual({ first: Date.parse('2030-01-02T19:00:00Z'), last: Date.parse('2030-01-31T19:00:00Z') })
+    expect(db.prepare('SELECT DISTINCT type FROM shows ORDER BY type').all())
+      .toEqual([{ type: 'concert' }, { type: 'sport' }, { type: 'stand-up' }, { type: 'theatre' }])
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })
 
@@ -94,6 +124,8 @@ describe('database initialization', () => {
   })
 
   it('enforces seat identity, references, hold dates and exclusive ownership', () => {
+    expect(() => db.prepare("UPDATE shows SET type = 'cinema' WHERE id = 'show-01'").run()).toThrow()
+    expect(() => db.prepare("UPDATE shows SET venue_id = 'missing' WHERE id = 'show-01'").run()).toThrow()
     expect(() => db.prepare("INSERT INTO users VALUES ('other', 'ALICE@example.com', 'hash')").run()).toThrow()
     expect(() => db.prepare("INSERT INTO seats VALUES ('other', 'venue-1', 1, 1)").run()).toThrow()
     expect(() => db.prepare("INSERT INTO seats VALUES ('other', 'venue-1', 11, 1)").run()).toThrow()
@@ -125,7 +157,7 @@ describe('database initialization', () => {
     expect(db.prepare('SELECT * FROM users ORDER BY id').all()).toEqual(before)
     expect(db.prepare('SELECT COUNT(*) AS count FROM shows').get()?.count).toBe(50)
     expect(db.prepare('SELECT version FROM migrations ORDER BY version').all())
-      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
+      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
     expect(() => db.prepare("INSERT INTO sessions VALUES ('hash', 'missing', 0, 1)").run()).toThrow()
     expect(() => db.prepare("INSERT INTO sessions VALUES ('hash', 'user-alice', 1, 1)").run()).toThrow()
     db.prepare("INSERT INTO sessions VALUES ('hash', 'user-alice', 0, 1)").run()
@@ -149,7 +181,11 @@ describe('database initialization', () => {
     `)
     expect(() => db.prepare("UPDATE holds SET status = 'cancelled' WHERE id = 'active-hold'").run()).toThrow()
     const snapshot = () => ['users', 'shows', 'seats', 'holds', 'bookings', 'show_seats', 'sessions']
-      .map(table => db.prepare(`SELECT ${table === 'show_seats' ? 'show_id, seat_id, venue_id, hold_id, booking_id' : '*'} FROM ${table} ORDER BY rowid`).all())
+      .map(table => {
+        const columns = table === 'show_seats' ? 'show_id, seat_id, venue_id, hold_id, booking_id'
+          : table === 'shows' ? 'id, venue_id, city, starts_at' : '*'
+        return db.prepare(`SELECT ${columns} FROM ${table} ORDER BY rowid`).all()
+      })
     const before = snapshot()
     db.close()
     db = openDatabase(join(directory, 'test.sqlite'))
@@ -159,7 +195,7 @@ describe('database initialization', () => {
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
     expect(db.prepare('SELECT version FROM migrations ORDER BY version').all())
-      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
+      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
     expect(() => db.prepare("UPDATE holds SET status = 'invalid' WHERE id = 'active-hold'").run()).toThrow()
     expect(() => db.prepare("UPDATE show_seats SET hold_id = 'missing' WHERE show_id = 'show-01' AND seat_id = 'seat-1-1'").run()).toThrow()
     expect(db.prepare("UPDATE holds SET status = 'cancelled' WHERE id = 'active-hold'").run().changes).toBe(1)
@@ -218,8 +254,52 @@ describe('database initialization', () => {
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })
 
-  it('serializes competing v3 and v4 migrations across independent connections', async () => {
-    restoreV2Holds()
+  it('upgrades a populated v4 catalogue while preserving reservations and issued tickets', () => {
+    const catalogue = () => db.prepare('SELECT * FROM shows ORDER BY id').all()
+    const expected = catalogue()
+    restoreV4Shows()
+    db.exec(`
+      INSERT INTO holds VALUES
+        ('held', 'user-alice', 'show-03', 'active', 100, 200),
+        ('paid', 'user-bob', 'show-06', 'confirmed', 100, 200),
+        ('expired', 'user-alice', 'show-03', 'expired', 100, 200),
+        ('cancelled', 'user-alice', 'show-06', 'cancelled', 100, 200);
+      INSERT INTO bookings (id, hold_id, user_id, show_id, booked_at)
+        VALUES ('booking-1', 'paid', 'user-bob', 'show-06', 150);
+      UPDATE show_seats SET hold_id = 'held' WHERE show_id = 'show-03' AND seat_id = 'seat-1-1';
+      UPDATE show_seats SET hold_id = 'expired' WHERE show_id = 'show-03' AND seat_id = 'seat-1-2';
+      UPDATE show_seats SET booking_id = 'booking-1',
+        ticket_token = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        WHERE show_id = 'show-06' AND seat_id = 'seat-1-1';
+      UPDATE show_seats SET booking_id = 'booking-1',
+        ticket_token = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
+        WHERE show_id = 'show-06' AND seat_id = 'seat-1-2';
+      INSERT INTO sessions VALUES ('hash', 'user-bob', 100, 200);
+    `)
+    const snapshot = () => ['users', 'venues', 'seats', 'holds', 'bookings', 'show_seats', 'sessions', 'seed_runs']
+      .map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
+    const before = snapshot()
+    expect(() => db.exec("UPDATE shows SET type = 'sport' WHERE id = 'show-03'")).toThrow()
+    migrate(db)
+    db.close()
+    db = openDatabase(join(directory, 'test.sqlite'))
+    migrate(db)
+    clock.advance(90 * 86_400_000)
+    seed(db, clock)
+    expect(catalogue()).toEqual(expected)
+    expect(snapshot()).toEqual(before)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
+    expect(() => db.exec("UPDATE shows SET type = 'cinema' WHERE id = 'show-03'")).toThrow()
+    db.exec("INSERT INTO venues VALUES ('venue-2', 'Other venue')")
+    expect(() => db.exec("UPDATE shows SET venue_id = 'venue-2' WHERE id = 'show-03'")).toThrow()
+    expect(db.prepare('SELECT version FROM migrations ORDER BY version').all())
+      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
+  })
+
+  it.each([2, 4])('serializes competing migrations from v%i across independent connections', async version => {
+    if (version === 2) restoreV2Holds()
+    else restoreV4Shows()
     db.exec(`
       INSERT INTO holds VALUES ('held', 'user-alice', 'show-01', 'active', 100, 200);
       UPDATE show_seats SET hold_id = 'held' WHERE show_id = 'show-01' AND seat_id = 'seat-1-1';
@@ -228,6 +308,10 @@ describe('database initialization', () => {
         VALUES ('booking-1', 'paid', 'user-bob', 'show-01', 150);
       UPDATE show_seats SET booking_id = 'booking-1' WHERE show_id = 'show-01' AND seat_id = 'seat-1-2';
     `)
+    const issuedTicket = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    if (version === 4) {
+      db.prepare("UPDATE show_seats SET ticket_token = ? WHERE booking_id = 'booking-1'").run(issuedTicket)
+    }
     const workers: Worker[] = []
     const barrier = new Int32Array(new SharedArrayBuffer(4))
     try {
@@ -263,9 +347,10 @@ describe('database initialization', () => {
       const results = (await done).flat()
       const ticket = db.prepare("SELECT ticket_token FROM show_seats WHERE booking_id = 'booking-1'").get()?.ticket_token
       expect(ticket).toMatch(/^[A-Za-z0-9_-]{43}$/)
+      if (version === 4) expect(ticket).toBe(issuedTicket)
       expect(results).toEqual([{ foreignKeys: 1, ticket }, { foreignKeys: 1, ticket }])
       expect(db.prepare('SELECT version FROM migrations ORDER BY version').all())
-        .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
+        .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
       expect(db.prepare('SELECT id, status FROM holds ORDER BY id').all()).toEqual([
         { id: 'held', status: 'active' }, { id: 'paid', status: 'confirmed' },
       ])
@@ -287,6 +372,28 @@ describe('database initialization', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'holds_v3'").get()).toBeUndefined()
     db.exec("UPDATE show_seats SET hold_id = NULL WHERE hold_id = 'missing'")
     migrate(db)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  })
+
+  it.each([0, 1])('rolls back v5 migration on invalid references and restores foreign_keys=%i', foreignKeys => {
+    restoreV4Shows()
+    const before = db.prepare('SELECT * FROM shows ORDER BY id').all()
+    db.exec(`PRAGMA foreign_keys = OFF;
+      INSERT INTO holds VALUES ('orphan', 'user-alice', 'missing', 'active', 100, 200);
+      PRAGMA foreign_keys = ${foreignKeys};
+    `)
+    expect(() => migrate(db)).toThrow('Show migration violates foreign key constraints')
+    expect(db.prepare('SELECT version FROM migrations WHERE version = 5').get()).toBeUndefined()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'shows_v5'").get()).toBeUndefined()
+    expect(db.prepare('SELECT * FROM shows ORDER BY id').all()).toEqual(before)
+    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: foreignKeys })
+    db.exec("DELETE FROM holds WHERE id = 'orphan'")
+    migrate(db)
+    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: foreignKeys })
+    expect(db.prepare("SELECT type, name FROM shows WHERE id = 'show-03'").get())
+      .toEqual({ type: 'sport', name: 'Sports Match 3' })
+    expect(db.prepare("SELECT type, name FROM shows WHERE id = 'show-06'").get())
+      .toEqual({ type: 'stand-up', name: 'Comedy Night 6' })
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })
 
