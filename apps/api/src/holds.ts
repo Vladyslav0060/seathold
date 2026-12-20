@@ -4,15 +4,17 @@ import type { Clock } from './clock.js'
 import { writeTransaction } from './db/database.js'
 
 export class HoldError extends Error {
-  constructor(readonly code: 'SHOW_NOT_FOUND' | 'SEAT_UNAVAILABLE', message: string) {
+  constructor(readonly code: 'SHOW_NOT_FOUND' | 'SEAT_UNAVAILABLE' | 'HOLD_NOT_FOUND' | 'HOLD_EXPIRED' | 'HOLD_ALREADY_CONFIRMED', message: string) {
     super(message)
   }
 }
 
+export type HoldStatus = 'active' | 'expired' | 'confirmed' | 'cancelled'
+
 type TargetSeat = {
   hold_id: string | null
   booking_id: string | null
-  hold_status: 'active' | 'expired' | 'confirmed' | null
+  hold_status: HoldStatus | null
   expires_at: number | null
 }
 
@@ -45,6 +47,27 @@ export function createHolds(db: DatabaseSync, clock: Clock, holdDurationSeconds 
         LEFT JOIN holds ON holds.id = show_seats.hold_id
         WHERE show_seats.show_id = ?
         ORDER BY seats.row_number, seats.seat_number`).all(clock.now().getTime(), userId, showId)
+    },
+
+    cancel(holdId: string, userId: string) {
+      return writeTransaction(db, () => {
+        const hold = db.prepare('SELECT status, expires_at FROM holds WHERE id = ? AND user_id = ?')
+          .get(holdId, userId) as { status: HoldStatus; expires_at: number } | undefined
+        if (!hold) throw new HoldError('HOLD_NOT_FOUND', 'Hold not found')
+        if (hold.status === 'cancelled') return { holdId, status: 'cancelled' as const }
+        if (hold.status === 'confirmed') throw new HoldError('HOLD_ALREADY_CONFIRMED', 'Hold already confirmed')
+        if (hold.status === 'expired' || hold.expires_at <= clock.now().getTime()) {
+          throw new HoldError('HOLD_EXPIRED', 'Hold has expired')
+        }
+        if (db.prepare("UPDATE holds SET status = 'cancelled' WHERE id = ? AND status = 'active'")
+          .run(holdId).changes !== 1) {
+          throw new Error('Failed to cancel hold')
+        }
+        if (db.prepare('UPDATE show_seats SET hold_id = NULL WHERE hold_id = ?').run(holdId).changes === 0) {
+          throw new Error('Active hold has no seats')
+        }
+        return { holdId, status: 'cancelled' as const }
+      })
     },
 
     acquire(showId: string, seatIds: string[], userId: string) {

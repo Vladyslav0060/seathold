@@ -12,6 +12,7 @@ const credentials = z.strictObject({
   password: z.string().min(1).max(1024),
 })
 const emptyQuery = z.strictObject({})
+const emptyBody = z.union([emptyQuery, z.undefined(), z.instanceof(Buffer).refine(body => body.length === 0)])
 const identifier = z.string().min(1).max(200).refine(value => value.trim() === value)
 const holdInput = z.strictObject({
   showId: identifier,
@@ -78,10 +79,16 @@ export function createApp({ db, clock, holdDurationSeconds }: {
     const { result } = paymentInput.parse(request.body)
     response.json(bookings.pay(holdId, response.locals.user.id, result))
   })
+  app.post('/holds/:holdId/cancel', requireAuth, express.raw({ type: () => true, limit: '16kb' }), (request, response) => {
+    emptyQuery.parse(request.query)
+    emptyBody.parse(request.body)
+    const holdId = identifier.parse(request.params.holdId)
+    response.json(holds.cancel(holdId, response.locals.user.id))
+  })
   app.get('/me/bookings', requireAuth, (request, response) => {
     emptyQuery.parse(request.query)
     if (request.body !== undefined) emptyQuery.parse(request.body)
-    response.json({ bookings: bookings.list(response.locals.user.id) })
+    response.json(bookings.list(response.locals.user.id))
   })
   app.use((_request, response) => {
     response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } })
@@ -92,7 +99,7 @@ export function createApp({ db, clock, holdDurationSeconds }: {
     } else if (error?.type === 'entity.too.large') {
       response.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body too large' } })
     } else if (error instanceof HoldError) {
-      response.status(error.code === 'SHOW_NOT_FOUND' ? 404 : 409)
+      response.status(['SHOW_NOT_FOUND', 'HOLD_NOT_FOUND'].includes(error.code) ? 404 : 409)
         .json({ error: { code: error.code, message: error.message } })
     } else if (error instanceof CheckoutError) {
       response.status(error.code === 'HOLD_NOT_FOUND' ? 404 : 409)

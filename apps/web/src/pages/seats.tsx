@@ -6,29 +6,16 @@ import { Badge } from '@/components/ui/badge'
 import { ErrorNotice, LoadingCards } from '@/components/page-feedback'
 import { useRemote } from '@/hooks/use-remote'
 import { ApiError, errorMessage, type Api, type Hold, type Seat, type SeatState } from '@/lib/api'
-import { formatDate, seatLabel } from '@/lib/format'
+import { formatCountdown, formatDate, seatLabel } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { clearStoredHold, holdStorageKey, notifyHoldChanged, readHold, watchHoldChanges } from '@/lib/hold-storage'
+import { holdDeadline, remainingSeconds } from '@/lib/hold-time'
 
 const states: Record<SeatState, { label: string; style: string; symbol: string }> = {
   available: { label: 'Available', style: 'border-emerald-500 bg-emerald-50 text-emerald-900 hover:bg-emerald-100', symbol: 'A' },
   held_by_me: { label: 'Held by you', style: 'border-blue-600 bg-blue-100 text-blue-900', symbol: 'Me' },
   held_by_other: { label: 'Held by someone else', style: 'border-amber-500 bg-amber-100 text-amber-900', symbol: 'H' },
   sold: { label: 'Sold', style: 'border-slate-400 bg-slate-200 text-slate-700', symbol: '×' },
-}
-
-function readHold(key: string): Hold | null {
-  try {
-    const hold = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Hold | null
-    return hold && typeof hold.id === 'string' && Array.isArray(hold.seatIds) && Number.isFinite(Date.parse(hold.expiresAt)) ? hold : null
-  } catch { return null }
-}
-
-function remainingSeconds(hold: Hold | null, now: number) {
-  return hold ? Math.max(0, Math.ceil((Date.parse(hold.expiresAt) - now) / 1000)) : 0
-}
-
-function timer(seconds: number) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
 function SeatGrid({ seats, selected, disabled, toggle }: {
@@ -63,42 +50,76 @@ function SeatGrid({ seats, selected, disabled, toggle }: {
 }
 
 export function Seats({ api, showId, userId }: { api: Api; showId: string; userId: string }) {
-  const storageKey = `seathold.hold.${userId}.${showId}`
+  const storageKey = holdStorageKey(userId, showId)
   const [hold, setHold] = useState(() => readHold(storageKey))
   const [selected, setSelected] = useState<string[]>([])
-  const [now, setNow] = useState(Date.now)
+  const [now, setNow] = useState(() => performance.now())
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState('')
   const [success, setSuccess] = useState('')
+  const holdId = hold?.id
   const load = useCallback(async (signal: AbortSignal) => {
     const [layout, catalogue] = await Promise.all([api.seats(showId, signal), api.shows(undefined, signal)])
-    return { seats: layout.seats, show: catalogue.shows.find(show => show.id === showId) }
-  }, [api, showId])
+    const reservations = holdId ? await api.bookings(signal) : null
+    const receivedAt = performance.now()
+    const reservation = reservations?.bookings.find(item => item.holdId === holdId && item.show.id === showId)
+    if (!signal.aborted && holdId && reservation?.status !== 'pending') {
+      clearStoredHold(userId, showId, holdId)
+      setHold(current => current?.id === holdId ? null : current)
+      setSelected([])
+      if (reservation?.status === 'confirmed') {
+        setFailure('')
+        setSuccess('Payment successful. Your seats are confirmed.')
+      } else setFailure('This hold is no longer active. Check My Bookings or select new seats.')
+    }
+    const timing = reservations && reservation?.status === 'pending' ? {
+      holdId: reservation.holdId, seatIds: reservation.seats.map(seat => seat.id), receivedAt,
+      deadline: holdDeadline(reservation.expiresAt, reservations.serverNow, receivedAt),
+    } : null
+    return { seats: layout.seats, show: catalogue.shows.find(show => show.id === showId), timing }
+  }, [api, showId, holdId, userId])
   const { data, error, loading, reload } = useRemote(load)
-  const seconds = remainingSeconds(hold, now)
+  const timing = data?.timing?.holdId === holdId ? data?.timing : null
+  const seconds = timing ? remainingSeconds(timing.deadline, Math.max(now, timing.receivedAt)) : null
   const availableSelection = selected.filter(id => data?.seats.some(seat => seat.id === id && seat.state === 'available'))
 
-  const saveHold = useCallback((value: Hold | null) => {
-    if (value) sessionStorage.setItem(storageKey, JSON.stringify(value))
-    else sessionStorage.removeItem(storageKey)
+  function saveHold(value: Hold) {
+    sessionStorage.setItem(storageKey, JSON.stringify(value))
     setHold(value)
-    setNow(Date.now())
-  }, [storageKey])
+    setNow(performance.now())
+  }
+
+  function discardHold(id: string) {
+    clearStoredHold(userId, showId, id)
+    setHold(current => current?.id === id ? null : current)
+  }
 
   useEffect(() => {
-    if (!hold) return
+    function refreshOnFocus() {
+      if (!pending) reload()
+    }
+    window.addEventListener('focus', refreshOnFocus)
+    const stopWatching = watchHoldChanges(userId, changedId => {
+      if (!pending && changedId === holdId) reload()
+    })
+    return () => {
+      window.removeEventListener('focus', refreshOnFocus)
+      stopWatching()
+    }
+  }, [holdId, pending, reload, userId])
+
+  useEffect(() => {
+    if (!timing) return
     const interval = window.setInterval(() => {
-      const currentTime = Date.now()
+      const currentTime = performance.now()
       setNow(currentTime)
-      if (!pending && remainingSeconds(hold, currentTime) === 0) {
-        saveHold(null)
-        setSelected([])
-        setFailure('Your hold has expired. Select available seats to try again.')
+      if (!pending && currentTime >= timing.deadline) {
+        window.clearInterval(interval)
         reload()
       }
     }, 250)
     return () => window.clearInterval(interval)
-  }, [hold, pending, reload, saveHold])
+  }, [timing, pending, reload])
 
   function toggle(id: string) {
     setSelected(current => availableSelection.includes(id) ? current.filter(item => item !== id) : [...availableSelection, id])
@@ -126,26 +147,36 @@ export function Seats({ api, showId, userId }: { api: Api; showId: string; userI
   }
 
   async function pay(result: 'success' | 'failure') {
-    if (!hold || pending || remainingSeconds(hold, Date.now()) === 0) return
+    if (!hold || !timing || pending || remainingSeconds(timing.deadline, performance.now()) === 0) return
     setPending(true)
     setFailure('')
     try {
       const payment = await api.pay(hold.id, result)
       if (payment.result === 'success') {
-        saveHold(null)
+        discardHold(hold.id)
+        setFailure('')
         setSuccess('Payment successful. Your seats are confirmed.')
         reload()
-      } else setFailure('Payment failed. Your hold is still active; you can try again before it expires.')
+      } else {
+        setFailure('Payment failed. Your hold is still active; you can try again before it expires.')
+        reload()
+      }
     } catch (error) {
-      if (error instanceof ApiError && ['HOLD_EXPIRED', 'HOLD_NOT_FOUND', 'HOLD_ALREADY_CONFIRMED'].includes(error.code)) {
-        saveHold(null)
+      if (error instanceof ApiError && ['HOLD_EXPIRED', 'HOLD_NOT_FOUND', 'HOLD_ALREADY_CONFIRMED', 'HOLD_CANCELLED'].includes(error.code)) {
+        discardHold(hold.id)
         reload()
         setFailure(error.code === 'HOLD_EXPIRED' ? 'Your hold has expired. Select available seats to try again.' : 'This hold is no longer active. Check My Bookings or select new seats.')
-      } else setFailure(errorMessage(error))
-    } finally { setPending(false) }
+      } else {
+        setFailure(errorMessage(error))
+        reload()
+      }
+    } finally {
+      setPending(false)
+      notifyHoldChanged(userId, hold.id)
+    }
   }
 
-  const displaySeats = hold?.seatIds ?? availableSelection
+  const displaySeats = timing?.seatIds ?? hold?.seatIds ?? availableSelection
 
   return <section className="grid gap-6">
     <Button asChild variant="ghost" className="justify-self-start"><Link to="/shows">← Back to shows</Link></Button>
@@ -173,9 +204,10 @@ export function Seats({ api, showId, userId }: { api: Api; showId: string; userI
           })}</ul> : <p className="text-sm text-muted-foreground">Select one or more available seats.</p>}
           {hold ? <>
             <div className="rounded-lg bg-muted p-4"><p className="text-sm text-muted-foreground">Time remaining</p>
-              <p role="timer" aria-label="Hold time remaining" className="mt-1 text-3xl font-semibold tabular-nums">{timer(seconds)}</p></div>
-            <Button disabled={pending || seconds === 0} onClick={() => pay('success')}>Simulate successful payment</Button>
-            <Button variant="outline" disabled={pending || seconds === 0} onClick={() => pay('failure')}>Simulate failed payment</Button>
+              {seconds === null ? <p className="mt-1 text-sm text-muted-foreground">Checking reservation…</p> :
+                <p role="timer" aria-label="Hold time remaining" className="mt-1 text-3xl font-semibold tabular-nums">{formatCountdown(seconds)}</p>}</div>
+            <Button disabled={pending || seconds === null || seconds === 0} onClick={() => pay('success')}>Simulate successful payment</Button>
+            <Button variant="outline" disabled={pending || seconds === null || seconds === 0} onClick={() => pay('failure')}>Simulate failed payment</Button>
           </> : <Button disabled={pending || loading || !availableSelection.length} onClick={acquire}>
             {pending ? 'Reserving…' : availableSelection.length ? `Hold ${availableSelection.length} ${availableSelection.length === 1 ? 'seat' : 'seats'}` : 'Hold seats'}
           </Button>}

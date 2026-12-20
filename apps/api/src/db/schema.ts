@@ -86,4 +86,36 @@ export function migrate(db: DatabaseSync): void {
       db.prepare('INSERT INTO migrations (version) VALUES (2)').run()
     }
   })
+
+  // Rebuilding a referenced table requires disabling foreign keys outside the transaction.
+  // Validate all references before committing and restore enforcement even on failure.
+  if (db.prepare('SELECT version FROM migrations WHERE version = 3').get()) return
+  const foreignKeys = db.prepare('PRAGMA foreign_keys').get()?.foreign_keys === 1
+  db.exec('PRAGMA foreign_keys = OFF')
+  try {
+    writeTransaction(db, () => {
+      if (db.prepare('SELECT version FROM migrations WHERE version = 3').get()) return
+      db.exec(`
+        CREATE TABLE holds_v3 (
+          id TEXT PRIMARY KEY NOT NULL,
+          user_id TEXT NOT NULL REFERENCES users(id),
+          show_id TEXT NOT NULL REFERENCES shows(id),
+          status TEXT NOT NULL CHECK (status IN ('active', 'expired', 'confirmed', 'cancelled')),
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
+          UNIQUE (id, show_id),
+          UNIQUE (id, user_id, show_id)
+        ) STRICT;
+        INSERT INTO holds_v3 SELECT id, user_id, show_id, status, created_at, expires_at FROM holds;
+        DROP TABLE holds;
+        ALTER TABLE holds_v3 RENAME TO holds;
+      `)
+      if (db.prepare('PRAGMA foreign_key_check').all().length) {
+        throw new Error('Hold migration violates foreign key constraints')
+      }
+      db.prepare('INSERT INTO migrations (version) VALUES (3)').run()
+    })
+  } finally {
+    if (foreignKeys) db.exec('PRAGMA foreign_keys = ON')
+  }
 }

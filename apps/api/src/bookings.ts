@@ -2,33 +2,34 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Clock } from './clock.js'
 import { writeTransaction } from './db/database.js'
+import type { HoldStatus } from './holds.js'
 
 export class CheckoutError extends Error {
-  constructor(readonly code: 'HOLD_NOT_FOUND' | 'HOLD_EXPIRED' | 'HOLD_ALREADY_CONFIRMED', message: string) {
+  constructor(readonly code: 'HOLD_NOT_FOUND' | 'HOLD_EXPIRED' | 'HOLD_ALREADY_CONFIRMED' | 'HOLD_CANCELLED', message: string) {
     super(message)
   }
 }
 
 type Hold = {
   show_id: string
-  status: 'active' | 'expired' | 'confirmed'
+  status: HoldStatus
   expires_at: number
 }
 
-type Booking = {
+type Reservation = {
   id: string
   holdId: string
-  status: 'confirmed'
-  bookedAt: string
   show: { id: string; name: string; type: string; city: string; startsAt: string }
   seats: { id: string; rowNumber: number; seatNumber: number }[]
 }
 
+type Booking = Reservation & { status: 'confirmed'; bookedAt: string }
+type PendingBooking = Reservation & { status: 'pending'; createdAt: string; expiresAt: string }
+
 type BookingRow = {
   id: string
   hold_id: string
-  status: 'confirmed'
-  booked_at: number
+  activity_at: number
   show_id: string
   name: string
   type: string
@@ -37,31 +38,45 @@ type BookingRow = {
   seat_id: string
   row_number: number
   seat_number: number
-}
+} & ({ status: 'confirmed'; expires_at: null } | { status: 'pending'; expires_at: number })
 
 export function createBookings(db: DatabaseSync, clock: Clock) {
-  function list(userId: string, holdId?: string): Booking[] {
-    const rows = db.prepare(`SELECT bookings.id, bookings.hold_id, bookings.status, bookings.booked_at,
-      bookings.show_id, shows.name, shows.type, shows.city, shows.starts_at,
-      seats.id AS seat_id, seats.row_number, seats.seat_number
-      FROM bookings JOIN shows ON shows.id = bookings.show_id
+  function list(userId: string, activeAt: number | null, holdId: string | null = null) {
+    // One SQLite statement sees either the active hold or its confirmed booking.
+    const rows = db.prepare(`WITH reservation_seats AS (
+      SELECT bookings.id, bookings.hold_id, bookings.status, bookings.booked_at AS activity_at,
+        NULL AS expires_at, bookings.show_id, show_seats.seat_id
+      FROM bookings
       JOIN show_seats ON show_seats.booking_id = bookings.id AND show_seats.show_id = bookings.show_id
-      JOIN seats ON seats.id = show_seats.seat_id
-      WHERE bookings.user_id = ? ${holdId === undefined ? '' : 'AND bookings.hold_id = ?'}
-      ORDER BY bookings.booked_at DESC, bookings.id, seats.row_number, seats.seat_number`)
-      .all(...(holdId === undefined ? [userId] : [userId, holdId])) as BookingRow[]
-    const bookings = new Map<string, Booking>()
+      WHERE bookings.user_id = ? AND (? IS NULL OR bookings.hold_id = ?)
+      UNION ALL
+      SELECT holds.id, holds.id, 'pending', holds.created_at, holds.expires_at, holds.show_id, show_seats.seat_id
+      FROM holds
+      JOIN show_seats ON show_seats.hold_id = holds.id AND show_seats.show_id = holds.show_id
+      WHERE holds.user_id = ? AND holds.status = 'active' AND holds.expires_at > ?
+    )
+      SELECT reservation_seats.*, shows.name, shows.type, shows.city, shows.starts_at,
+        seats.row_number, seats.seat_number
+      FROM reservation_seats
+      JOIN shows ON shows.id = reservation_seats.show_id
+      JOIN seats ON seats.id = reservation_seats.seat_id
+      ORDER BY activity_at DESC, reservation_seats.id, seats.row_number, seats.seat_number`)
+      .all(userId, holdId, holdId, userId, activeAt) as BookingRow[]
+    const bookings = new Map<string, Booking | PendingBooking>()
     for (const row of rows) {
-      let booking = bookings.get(row.id)
+      let booking = bookings.get(row.hold_id)
       if (!booking) {
-        booking = {
-          id: row.id, holdId: row.hold_id, status: row.status,
-          bookedAt: new Date(row.booked_at).toISOString(),
+        const reservation: Reservation = {
+          id: row.id, holdId: row.hold_id,
           show: { id: row.show_id, name: row.name, type: row.type, city: row.city,
             startsAt: new Date(row.starts_at).toISOString() },
           seats: [],
         }
-        bookings.set(row.id, booking)
+        booking = row.status === 'confirmed'
+          ? { ...reservation, status: 'confirmed', bookedAt: new Date(row.activity_at).toISOString() }
+          : { ...reservation, status: 'pending', createdAt: new Date(row.activity_at).toISOString(),
+            expiresAt: new Date(row.expires_at).toISOString() }
+        bookings.set(row.hold_id, booking)
       }
       booking.seats.push({ id: row.seat_id, rowNumber: row.row_number, seatNumber: row.seat_number })
     }
@@ -69,14 +84,15 @@ export function createBookings(db: DatabaseSync, clock: Clock) {
   }
 
   function confirmedBooking(userId: string, holdId: string): Booking {
-    const [booking] = list(userId, holdId)
-    if (!booking) throw new Error('Confirmed hold has no booking with seats')
+    const [booking] = list(userId, null, holdId)
+    if (!booking || booking.status !== 'confirmed') throw new Error('Confirmed hold has no booking with seats')
     return booking
   }
 
   return {
     list(userId: string) {
-      return list(userId)
+      const now = clock.now().getTime()
+      return { bookings: list(userId, now), serverNow: new Date(now).toISOString() }
     },
 
     pay(holdId: string, userId: string, result: 'success' | 'failure') {
@@ -91,6 +107,7 @@ export function createBookings(db: DatabaseSync, clock: Clock) {
           return { result, booking: confirmedBooking(userId, holdId) }
         }
 
+        if (hold.status === 'cancelled') throw new CheckoutError('HOLD_CANCELLED', 'Hold has been cancelled')
         const now = clock.now().getTime()
         if (hold.status === 'expired' || hold.expires_at <= now) {
           throw new CheckoutError('HOLD_EXPIRED', 'Hold has expired')

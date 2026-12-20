@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { scryptSync } from 'node:crypto'
+import { once } from 'node:events'
+import { Worker } from 'node:worker_threads'
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FakeClock } from '../clock.js'
@@ -26,6 +28,27 @@ describe('database initialization', () => {
     db.close()
     rmSync(directory, { recursive: true, force: true })
   })
+
+  function restoreV2Holds() {
+    // Reconstruct the deployed table including its original status constraint.
+    db.exec(`PRAGMA foreign_keys = OFF;
+      CREATE TABLE holds_v2 (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        show_id TEXT NOT NULL REFERENCES shows(id),
+        status TEXT NOT NULL CHECK (status IN ('active', 'expired', 'confirmed')),
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
+        UNIQUE (id, show_id),
+        UNIQUE (id, user_id, show_id)
+      ) STRICT;
+      INSERT INTO holds_v2 SELECT * FROM holds;
+      DROP TABLE holds;
+      ALTER TABLE holds_v2 RENAME TO holds;
+      DELETE FROM migrations WHERE version = 3;
+      PRAGMA foreign_keys = ON;
+    `)
+  }
 
   it('persists 2 usable credentials, 50 shows and a complete 10 by 10 layout per show', () => {
     db.close()
@@ -85,6 +108,7 @@ describe('database initialization', () => {
 
   it('upgrades a populated v1 database without changing domain data', () => {
     // Reconstruct the previously deployed v1 schema, preserving its seeded data.
+    restoreV2Holds()
     db.exec('DROP TABLE sessions; DELETE FROM migrations WHERE version = 2;')
     const before = db.prepare('SELECT * FROM users ORDER BY id').all()
     migrate(db)
@@ -92,11 +116,105 @@ describe('database initialization', () => {
     expect(db.prepare('SELECT * FROM users ORDER BY id').all()).toEqual(before)
     expect(db.prepare('SELECT COUNT(*) AS count FROM shows').get()?.count).toBe(50)
     expect(db.prepare('SELECT version FROM migrations ORDER BY version').all())
-      .toEqual([{ version: 1 }, { version: 2 }])
+      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
     expect(() => db.prepare("INSERT INTO sessions VALUES ('hash', 'missing', 0, 1)").run()).toThrow()
     expect(() => db.prepare("INSERT INTO sessions VALUES ('hash', 'user-alice', 1, 1)").run()).toThrow()
     db.prepare("INSERT INTO sessions VALUES ('hash', 'user-alice', 0, 1)").run()
     expect(() => db.prepare("INSERT INTO sessions VALUES ('hash', 'user-bob', 0, 1)").run()).toThrow()
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  })
+
+  it('upgrades a populated v2 database without losing active, expired or confirmed hold references', () => {
+    restoreV2Holds()
+    db.exec(`
+      INSERT INTO holds VALUES
+        ('active-hold', 'user-alice', 'show-01', 'active', 100, 200),
+        ('expired-hold', 'user-alice', 'show-01', 'expired', 100, 200),
+        ('confirmed-hold', 'user-bob', 'show-01', 'confirmed', 100, 200);
+      INSERT INTO bookings (id, hold_id, user_id, show_id, booked_at)
+        VALUES ('booking-1', 'confirmed-hold', 'user-bob', 'show-01', 150);
+      UPDATE show_seats SET hold_id = 'active-hold' WHERE show_id = 'show-01' AND seat_id = 'seat-1-1';
+      UPDATE show_seats SET hold_id = 'expired-hold' WHERE show_id = 'show-01' AND seat_id = 'seat-1-2';
+      UPDATE show_seats SET booking_id = 'booking-1' WHERE show_id = 'show-01' AND seat_id = 'seat-1-3';
+      INSERT INTO sessions VALUES ('hash', 'user-alice', 100, 200);
+    `)
+    expect(() => db.prepare("UPDATE holds SET status = 'cancelled' WHERE id = 'active-hold'").run()).toThrow()
+    const snapshot = () => ['users', 'shows', 'seats', 'holds', 'bookings', 'show_seats', 'sessions']
+      .map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
+    const before = snapshot()
+    db.close()
+    db = openDatabase(join(directory, 'test.sqlite'))
+    migrate(db)
+    migrate(db)
+    expect(snapshot()).toEqual(before)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
+    expect(db.prepare('SELECT version FROM migrations ORDER BY version').all())
+      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
+    expect(() => db.prepare("UPDATE holds SET status = 'invalid' WHERE id = 'active-hold'").run()).toThrow()
+    expect(() => db.prepare("UPDATE show_seats SET hold_id = 'missing' WHERE show_id = 'show-01' AND seat_id = 'seat-1-1'").run()).toThrow()
+    expect(db.prepare("UPDATE holds SET status = 'cancelled' WHERE id = 'active-hold'").run().changes).toBe(1)
+  })
+
+  it('serializes competing v3 migrations across independent connections', async () => {
+    restoreV2Holds()
+    db.exec(`
+      INSERT INTO holds VALUES ('held', 'user-alice', 'show-01', 'active', 100, 200);
+      UPDATE show_seats SET hold_id = 'held' WHERE show_id = 'show-01' AND seat_id = 'seat-1-1';
+    `)
+    const workers: Worker[] = []
+    const barrier = new Int32Array(new SharedArrayBuffer(4))
+    try {
+      for (let index = 0; index < 2; index++) {
+        workers.push(new Worker(`
+          const { parentPort, workerData } = require('node:worker_threads')
+          async function upgrade() {
+            const { tsImport } = await import('tsx/esm/api')
+            const { openDatabase } = await tsImport(workerData.database, workerData.database)
+            const { migrate } = await tsImport(workerData.schema, workerData.schema)
+            const db = openDatabase(workerData.path)
+            try {
+              parentPort.postMessage('ready')
+              Atomics.wait(workerData.barrier, 0, 0)
+              migrate(db)
+              parentPort.postMessage({ foreignKeys: db.prepare('PRAGMA foreign_keys').get().foreign_keys })
+            } finally { db.close() }
+          }
+          upgrade()
+        `, {
+          eval: true, execArgv: [], workerData: {
+            database: new URL('./database.ts', import.meta.url).href,
+            schema: new URL('./schema.ts', import.meta.url).href,
+            path: join(directory, 'test.sqlite'), barrier,
+          },
+        }))
+      }
+      expect(await Promise.all(workers.map(worker => once(worker, 'message')))).toEqual([['ready'], ['ready']])
+      const done = Promise.all(workers.map(worker => once(worker, 'message')))
+      Atomics.store(barrier, 0, 1)
+      Atomics.notify(barrier, 0)
+      expect((await done).flat()).toEqual([{ foreignKeys: 1 }, { foreignKeys: 1 }])
+      expect(db.prepare('SELECT version FROM migrations ORDER BY version').all())
+        .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
+      expect(db.prepare('SELECT id, status FROM holds').all()).toEqual([{ id: 'held', status: 'active' }])
+      expect(db.prepare('SELECT seat_id FROM show_seats WHERE hold_id = ?').all('held'))
+        .toEqual([{ seat_id: 'seat-1-1' }])
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally { await Promise.all(workers.map(worker => worker.terminate())) }
+  }, 15_000)
+
+  it('rolls back v3 migration on invalid references and re-enables foreign keys', () => {
+    restoreV2Holds()
+    db.exec(`PRAGMA foreign_keys = OFF;
+      UPDATE show_seats SET hold_id = 'missing' WHERE show_id = 'show-01' AND seat_id = 'seat-1-1';
+      PRAGMA foreign_keys = ON;
+    `)
+    expect(() => migrate(db)).toThrow('Hold migration violates foreign key constraints')
+    expect(db.prepare('SELECT version FROM migrations ORDER BY version').all()).toEqual([{ version: 1 }, { version: 2 }])
+    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'holds_v3'").get()).toBeUndefined()
+    db.exec("UPDATE show_seats SET hold_id = NULL WHERE hold_id = 'missing'")
+    migrate(db)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })
 

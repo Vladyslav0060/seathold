@@ -49,7 +49,8 @@ Acquire the SQLite write lock before validation and mutation; process target sea
 
 ```text
 AVAILABLE -> HELD -> CONFIRMED/SOLD
-                \-> EXPIRED -> AVAILABLE
+                |-> EXPIRED -> AVAILABLE
+                \-> CANCELLED -> AVAILABLE
 ```
 
 `HELD -> CONFIRMED` is allowed only when the authenticated user owns the hold and
@@ -69,6 +70,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T07 | DONE | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
 | T08 | DONE | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
+| T11 | DONE | P1 | Pending bookings and hold cancellation | 2–3 hours | T04, T05, T06, T07 |
 
 The official brief is timeboxed to 2–4 hours. The estimates above are safe task ceilings for
 incremental work, not a promise to spend the sum of all timeboxes. With AI assistance, implement
@@ -457,6 +459,47 @@ Run the frontend, API and SQLite initialization with `npm run dev` after install
 - Known issue: preflight detects conflicts at check time; another process can claim a port before a server binds. Live socket checks required permission outside the sandbox. The existing API shell is unchanged.
 
 **Dependencies:** T02.
+
+---
+
+### T11 — Pending bookings and hold cancellation
+
+**Goal**
+
+Allow authenticated users to view and cancel their active seat holds directly from My Bookings.
+
+**Implementation notes**
+
+- Extend `GET /me/bookings` with active, unexpired holds, expiration timestamps and server time. Read confirmed bookings and pending holds in one SQL snapshot.
+- Add a `cancelled` hold status through a backward-compatible SQLite migration.
+- Implement authenticated, atomic and idempotent hold cancellation; release every seat of the hold in the same transaction.
+- Reject checkout of cancelled holds and preserve successful checkout retries.
+- Display active reservations first, with a pending badge, countdown and confirmation dialog for cancellation; refresh at expiry and after cancellation.
+- Reconcile cached holds on return to the seat screen and handle cancellation from another tab.
+- Document the API contracts and lifecycle decisions.
+
+**Definition of Done**
+
+- My Bookings displays active holds and confirmed bookings belonging to the authenticated user.
+- Pending reservations display their remaining lifetime.
+- Cancellation requires confirmation and releases all reserved seats atomically.
+- Cancelled and expired holds disappear from the active bookings list.
+- Repeated cancellation, concurrent checkout and ownership checks are covered by tests.
+- Existing databases migrate without data loss.
+- The checkout page handles cancelled holds correctly.
+- Build, test, typecheck and lint pass.
+- README, DECISIONS.md and TASKS.md are updated.
+
+**Handoff**
+
+- Status: DONE
+- Last verified commit: `d08b302` (PR #9 review fixes; final status recorded in the following documentation commit).
+- Completed: SQLite v3 migration preserving existing hold and booking references; one owner-scoped bookings read for confirmed purchases and active holds; atomic, idempotent authenticated cancellation with stable errors; pending and confirmed cards, server-based countdowns, confirmation dialog, automatic expiry refresh and cached-hold reconciliation. PR #9 was reviewed independently against the domain guardrails and T11 spec; fixed unsupported cancellation bodies, checkout wall-clock dependence, stale same-tab and cross-tab checkout state. Merged the updated main containing T08 and resolved the documentation conflict.
+- Remaining: none for T11.
+- Verification: clean `npm ci --offline` succeeded (0 vulnerabilities); focused API, migration, concurrency and countdown tests passed (28 tests, 4 files); `npm test` passed (84 tests, 7 files); `npm run build`, `npm run typecheck`, `npm run lint`, `git diff --check` and staged diff check passed. The unsupported-body regression initially failed with 200 instead of 400, then passed. `npm test -- apps/api/src/db/database.test.ts apps/api/src/reservation-kpis.test.ts` passed three consecutive runs (14 tests each), including concurrent v3 migrations and cancellation racing payment or reacquisition on independent SQLite connections. The 50-buyer KPI remains covered. Initial T11 browser verification covered Alice's two-seat cancellation, Bob's immediate reacquisition, expiry from My Bookings and preservation of confirmed tickets. Review browser verification used `PORT=3482 WEB_PORT=5482 DATABASE_PATH=/private/tmp/seathold-t11-review-mj9.sqlite HOLD_DURATION_SECONDS=120 npm run dev`: cancellation in Alice's second tab automatically cleared checkout in the first; failed payment followed by successful retry updated both tabs; a subsequent hold expired on checkout and returned its seat to selection after server verification. No browser console errors observed. Test data and build output are excluded from Git.
+- Known issue: lint exits successfully with two pre-existing `react(only-export-components)` warnings in shadcn Badge and Button. No new warnings. HTTP tests require permission to bind a local socket in the sandbox.
+
+**Dependencies:** T04, T05, T06, T07.
 
 ---
 

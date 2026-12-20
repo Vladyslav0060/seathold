@@ -62,7 +62,7 @@ function App() {
         <Route path="/login" element={session ? <Navigate to="/shows" replace /> : <Login onLogin={setSession} />} />
         <Route path="/shows" element={session ? <Shows api={api} /> : <Navigate to="/login" replace />} />
         <Route path="/shows/:showId" element={session ? <SeatRoute api={api} userId={session.user.id} /> : <Navigate to="/login" replace />} />
-        <Route path="/bookings" element={session ? <Bookings api={api} /> : <Navigate to="/login" replace />} />
+        <Route path="/bookings" element={session ? <Bookings api={api} userId={session.user.id} /> : <Navigate to="/login" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </main>
