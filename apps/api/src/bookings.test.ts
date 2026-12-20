@@ -46,6 +46,9 @@ const bookingRows = () => db.prepare('SELECT * FROM bookings ORDER BY id').all()
 const holdRow = (id: string) => db.prepare('SELECT * FROM holds WHERE id = ?').get(id)
 const assigned = () => db.prepare(`SELECT seat_id, hold_id, booking_id FROM show_seats
   WHERE show_id = ? AND (hold_id IS NOT NULL OR booking_id IS NOT NULL) ORDER BY seat_id`).all(showId)
+const issuedTokens = () => db.prepare('SELECT ticket_token FROM show_seats WHERE ticket_token IS NOT NULL ORDER BY show_id, seat_id')
+  .all().map(row => row.ticket_token)
+const payloadPattern = /^seathold:v1:[A-Za-z0-9_-]{43}$/
 
 describe('checkout and bookings API', () => {
   it('confirms all held seats and returns the booking with show, seats and server time', async () => {
@@ -58,8 +61,14 @@ describe('checkout and bookings API', () => {
     expect(response.body).toEqual({ result: 'success', booking: {
       id: expect.any(String), holdId: id, status: 'confirmed', bookedAt: clock.now().toISOString(),
       show: { id: showId, name: expect.any(String), type: expect.any(String), city: expect.any(String), startsAt: expect.any(String) },
-      seats: [{ id: 'seat-1-1', rowNumber: 1, seatNumber: 1 }, { id: 'seat-1-2', rowNumber: 1, seatNumber: 2 }],
+      seats: [
+        { id: 'seat-1-1', rowNumber: 1, seatNumber: 1, qrPayload: expect.stringMatching(payloadPattern) },
+        { id: 'seat-1-2', rowNumber: 1, seatNumber: 2, qrPayload: expect.stringMatching(payloadPattern) },
+      ],
     } })
+    expect(new Set(issuedTokens()).size).toBe(2)
+    expect(booking.seats.map((seat: { qrPayload: string }) => seat.qrPayload))
+      .toEqual(issuedTokens().map(token => `seathold:v1:${token}`))
     const catalogue = await request(app).get('/shows')
     expect(booking.show).toEqual(catalogue.body.shows.find((show: { id: string }) => show.id === showId))
     expect(bookingRows()).toEqual([{ id: booking.id, hold_id: id, user_id: 'user-alice', show_id: showId,
@@ -69,6 +78,8 @@ describe('checkout and bookings API', () => {
     for (const token of [alice, bob]) {
       const layout = await request(app).get(`/shows/${showId}/seats`).auth(token, { type: 'bearer' })
       expect(layout.body.seats.slice(0, 2).map((seat: { state: string }) => seat.state)).toEqual(['sold', 'sold'])
+      expect(JSON.stringify(layout.body)).not.toContain('seathold:v1:')
+      expect(JSON.stringify(layout.body)).not.toContain('ticket_token')
     }
     expect((await bookings()).body.bookings).toEqual([booking])
     expect((await bookings(bob)).body.bookings).toEqual([])
@@ -86,6 +97,7 @@ describe('checkout and bookings API', () => {
     expect(holdRow(id)).toEqual(before)
     expect(assigned()).toEqual(seatsBefore)
     expect(bookingRows()).toEqual([])
+    expect(issuedTokens()).toEqual([])
     expect((await bookings()).body.bookings).toEqual([expect.objectContaining({ holdId: id, status: 'pending', expiresAt: new Date(Number(before?.expires_at)).toISOString() })])
     expect((await pay(id)).status).toBe(200)
     expect(bookingRows()).toHaveLength(1)
@@ -101,6 +113,7 @@ describe('checkout and bookings API', () => {
       expect(late.body.error.code).toBe('HOLD_EXPIRED')
     }
     expect(bookingRows()).toEqual([])
+    expect(issuedTokens()).toEqual([])
     const replacement = await hold(['seat-1-1'], bob)
     const before = assigned()
     const late = await pay(id)
@@ -156,6 +169,10 @@ describe('checkout and bookings API', () => {
     const other = await bookings(bob)
     expect(other.headers['cache-control']).toBe('no-store')
     expect(other.body.bookings).toEqual([second.body.booking])
+    expect(issuedTokens()).toHaveLength(3)
+    expect(new Set(issuedTokens()).size).toBe(3)
+    expect(JSON.stringify(other.body)).not.toContain(first.body.booking.seats[0].qrPayload)
+    expect(JSON.stringify(other.body)).not.toContain(third.body.booking.seats[0].qrPayload)
   })
 
   it('requires authentication and rejects malformed inputs or injected identity', async () => {
@@ -174,6 +191,7 @@ describe('checkout and bookings API', () => {
     expect((await bookings().send({ userId: 'user-bob' })).status).toBe(400)
     expect(holdRow(id)?.status).toBe('active')
     expect(bookingRows()).toEqual([])
+    expect(issuedTokens()).toEqual([])
   })
 
   it('lists pending and confirmed reservations in one owner-scoped response with server timestamps', async () => {
@@ -229,6 +247,7 @@ describe('checkout and bookings API', () => {
     expect(assigned()).toEqual(before)
     expect(holdRow(replacement)?.status).toBe('active')
     expect(bookingRows()).toEqual([])
+    expect(issuedTokens()).toEqual([])
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })
 
@@ -300,6 +319,7 @@ describe('checkout and bookings API', () => {
       expect(logging).toHaveBeenCalled()
       expect(holdRow(id)?.status).toBe('active')
       expect(bookingRows()).toEqual([])
+      expect(issuedTokens()).toEqual([])
       expect(assigned()).toEqual(before)
       db.exec('DROP TRIGGER reject_confirmation')
       expect((await pay(id)).status).toBe(200)

@@ -3,11 +3,12 @@ export type Session = { token: string; expiresAt: string; user: User }
 export type Show = { id: string; name: string; type: string; city: string; startsAt: string }
 export type ShowFilters = { search: string; type: string; city: string; dateFrom: string; dateTo: string }
 export type SeatPosition = { id: string; rowNumber: number; seatNumber: number }
+export type Ticket = SeatPosition & { qrPayload: string | null }
 export type SeatState = 'available' | 'held_by_me' | 'held_by_other' | 'sold'
 export type Seat = SeatPosition & { state: SeatState }
 export type Hold = { id: string; showId: string; seatIds: string[]; expiresAt: string }
 export type Booking = {
-  id: string; holdId: string; status: 'confirmed'; bookedAt: string; show: Show; seats: SeatPosition[]
+  id: string; holdId: string; status: 'confirmed'; bookedAt: string; show: Show; seats: Ticket[]
 }
 export type PendingBooking = {
   id: string; holdId: string; status: 'pending'; createdAt: string; expiresAt: string; show: Show; seats: SeatPosition[]

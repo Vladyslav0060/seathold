@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Clock } from './clock.js'
 import { writeTransaction } from './db/database.js'
@@ -20,11 +20,11 @@ type Reservation = {
   id: string
   holdId: string
   show: { id: string; name: string; type: string; city: string; startsAt: string }
-  seats: { id: string; rowNumber: number; seatNumber: number }[]
 }
 
-type Booking = Reservation & { status: 'confirmed'; bookedAt: string }
-type PendingBooking = Reservation & { status: 'pending'; createdAt: string; expiresAt: string }
+type SeatPosition = { id: string; rowNumber: number; seatNumber: number }
+type Booking = Reservation & { status: 'confirmed'; bookedAt: string; seats: (SeatPosition & { qrPayload: string | null })[] }
+type PendingBooking = Reservation & { status: 'pending'; createdAt: string; expiresAt: string; seats: SeatPosition[] }
 
 type BookingRow = {
   id: string
@@ -38,6 +38,7 @@ type BookingRow = {
   seat_id: string
   row_number: number
   seat_number: number
+  ticket_token: string | null
 } & ({ status: 'confirmed'; expires_at: null } | { status: 'pending'; expires_at: number })
 
 export function createBookings(db: DatabaseSync, clock: Clock) {
@@ -45,12 +46,12 @@ export function createBookings(db: DatabaseSync, clock: Clock) {
     // One SQLite statement sees either the active hold or its confirmed booking.
     const rows = db.prepare(`WITH reservation_seats AS (
       SELECT bookings.id, bookings.hold_id, bookings.status, bookings.booked_at AS activity_at,
-        NULL AS expires_at, bookings.show_id, show_seats.seat_id
+        NULL AS expires_at, bookings.show_id, show_seats.seat_id, show_seats.ticket_token
       FROM bookings
       JOIN show_seats ON show_seats.booking_id = bookings.id AND show_seats.show_id = bookings.show_id
       WHERE bookings.user_id = ? AND (? IS NULL OR bookings.hold_id = ?)
       UNION ALL
-      SELECT holds.id, holds.id, 'pending', holds.created_at, holds.expires_at, holds.show_id, show_seats.seat_id
+      SELECT holds.id, holds.id, 'pending', holds.created_at, holds.expires_at, holds.show_id, show_seats.seat_id, NULL
       FROM holds
       JOIN show_seats ON show_seats.hold_id = holds.id AND show_seats.show_id = holds.show_id
       WHERE holds.user_id = ? AND holds.status = 'active' AND holds.expires_at > ?
@@ -70,15 +71,19 @@ export function createBookings(db: DatabaseSync, clock: Clock) {
           id: row.id, holdId: row.hold_id,
           show: { id: row.show_id, name: row.name, type: row.type, city: row.city,
             startsAt: new Date(row.starts_at).toISOString() },
-          seats: [],
         }
         booking = row.status === 'confirmed'
-          ? { ...reservation, status: 'confirmed', bookedAt: new Date(row.activity_at).toISOString() }
+          ? { ...reservation, status: 'confirmed', bookedAt: new Date(row.activity_at).toISOString(), seats: [] }
           : { ...reservation, status: 'pending', createdAt: new Date(row.activity_at).toISOString(),
-            expiresAt: new Date(row.expires_at).toISOString() }
+            expiresAt: new Date(row.expires_at).toISOString(), seats: [] }
         bookings.set(row.hold_id, booking)
       }
-      booking.seats.push({ id: row.seat_id, rowNumber: row.row_number, seatNumber: row.seat_number })
+      const seat = { id: row.seat_id, rowNumber: row.row_number, seatNumber: row.seat_number }
+      if (booking.status === 'confirmed') {
+        booking.seats.push({ ...seat, qrPayload: row.ticket_token ? `seathold:v1:${row.ticket_token}` : null })
+      } else {
+        booking.seats.push(seat)
+      }
     }
     return [...bookings.values()]
   }
@@ -121,10 +126,10 @@ export function createBookings(db: DatabaseSync, clock: Clock) {
         const bookingId = randomUUID()
         db.prepare(`INSERT INTO bookings (id, hold_id, user_id, show_id, booked_at)
           VALUES (?, ?, ?, ?, ?)`).run(bookingId, holdId, userId, hold.show_id, now)
-        const sell = db.prepare(`UPDATE show_seats SET hold_id = NULL, booking_id = ?
+        const sell = db.prepare(`UPDATE show_seats SET hold_id = NULL, booking_id = ?, ticket_token = ?
           WHERE show_id = ? AND seat_id = ? AND hold_id = ? AND booking_id IS NULL`)
         for (const seat of seats) {
-          if (sell.run(bookingId, hold.show_id, seat.seat_id, holdId).changes !== 1) {
+          if (sell.run(bookingId, randomBytes(32).toString('base64url'), hold.show_id, seat.seat_id, holdId).changes !== 1) {
             throw new Error('Failed to sell held seat')
           }
         }

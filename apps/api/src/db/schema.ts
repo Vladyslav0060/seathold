@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { writeTransaction } from './database.js'
 
@@ -87,6 +88,26 @@ export function migrate(db: DatabaseSync): void {
     }
   })
 
+  migrateHolds(db)
+
+  writeTransaction(db, () => {
+    if (db.prepare('SELECT version FROM migrations WHERE version = 4').get()) return
+    db.exec(`
+      ALTER TABLE show_seats ADD COLUMN ticket_token TEXT
+        CHECK (ticket_token IS NULL OR booking_id IS NOT NULL);
+      CREATE UNIQUE INDEX show_seats_ticket_token ON show_seats(ticket_token);
+    `)
+    const sold = db.prepare(`SELECT show_id, seat_id FROM show_seats
+      WHERE booking_id IS NOT NULL ORDER BY show_id, seat_id`).all() as { show_id: string; seat_id: string }[]
+    const assignToken = db.prepare('UPDATE show_seats SET ticket_token = ? WHERE show_id = ? AND seat_id = ?')
+    for (const seat of sold) {
+      assignToken.run(randomBytes(32).toString('base64url'), seat.show_id, seat.seat_id)
+    }
+    db.prepare('INSERT INTO migrations (version) VALUES (4)').run()
+  })
+}
+
+function migrateHolds(db: DatabaseSync) {
   // Rebuilding a referenced table requires disabling foreign keys outside the transaction.
   // Validate all references before committing and restore enforcement even on failure.
   if (db.prepare('SELECT version FROM migrations WHERE version = 3').get()) return

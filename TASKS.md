@@ -71,6 +71,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T08 | DONE | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
 | T11 | DONE | P1 | Pending bookings and hold cancellation | 2–3 hours | T04, T05, T06, T07 |
+| T12 | IN_PROGRESS | P1 | QR codes for confirmed tickets | 2–3 hours | T05, T10, T11 |
 
 The official brief is timeboxed to 2–4 hours. The estimates above are safe task ceilings for
 incremental work, not a promise to spend the sum of all timeboxes. With AI assistance, implement
@@ -500,6 +501,45 @@ Allow authenticated users to view and cancel their active seat holds directly fr
 - Known issue: lint exits successfully with two pre-existing `react(only-export-components)` warnings in shadcn Badge and Button. No new warnings. HTTP tests require permission to bind a local socket in the sandbox.
 
 **Dependencies:** T04, T05, T06, T07.
+
+---
+
+### T12 — QR codes for confirmed tickets
+
+**Goal**
+
+Allow authenticated users to reveal a unique QR code for every confirmed ticket in My Bookings.
+
+**Implementation notes**
+
+- Issue and persist a unique 256-bit server-generated ticket token for each purchased seat in the existing checkout transaction.
+- Backfill previously confirmed tickets through SQLite migration v4.
+- Include `qrPayload` in owner-scoped confirmed booking and successful checkout responses.
+- Generate QR codes locally using `qrcode.react` and display a QR icon per confirmed seat.
+- Use the shadcn Dialog and Tooltip, with fullscreen mobile dialogs below 768 px and large tablet/desktop dialogs.
+- Keep ticket verification and admission tracking as future tasks.
+
+**Definition of Done**
+
+- Every confirmed seat has a unique, persistent QR code, including tickets purchased before migration.
+- Pending, cancelled and expired reservations have no QR codes.
+- Ticket tokens remain isolated by authenticated owner.
+- QR codes are readable and dialogs are accessible across screen sizes; missing payloads have clear feedback.
+- Migration, checkout and concurrency tests pass.
+- Build, tests, typecheck and lint pass.
+- README.md, DECISIONS.md and TASKS.md are updated.
+- A commit and PR targeting main record the task and actual verification results.
+
+**Handoff**
+
+- Status: IN_PROGRESS
+- Last verified commit: `9d8f00c` (T11 merge).
+- Completed: migration v4 with backfill and unique ticket tokens, transaction-scoped issuance, owner-scoped QR payloads, responsive per-seat ticket Dialog and Tooltip, and documentation.
+- Remaining: commit and PR publication.
+- Verification: `npm ci` succeeded (0 vulnerabilities); `npm run build`, `npm run typecheck`, `npm run lint`, `git diff --check` and `npm test` (87 tests, 7 files) passed. Tests cover token uniqueness and persistence, v4 backfill and rollback/retry, concurrent migrations, concurrent successful payments, cancellation/payment contention, owner isolation, and failed/expired checkout. With `PORT=3483 WEB_PORT=5483 DATABASE_PATH=/private/tmp/seathold-t12-check-20261220-b.sqlite HOLD_DURATION_SECONDS=120 npm run dev`, Playwright checked single- and three-seat bookings, QR absence for pending/cancelled reservations, failed payment, owner isolation, tooltip, keyboard focus restoration, Esc, overlay and Close dismissal, loading/error/retry, missing/malformed payloads and logout. An independent jsQR decoder read the rendered QR screenshots at 320×568, 390×844, 768×1024 and 1440×900, matching the API payloads; all purchased tickets were distinct and stable after reload. No browser page errors or warnings. Test servers stopped.
+- Known issue: lint exits successfully with two pre-existing shadcn Button and Badge warnings. QR readability was verified with a software decoder using browser screenshots; a physical scanner was not used.
+
+**Dependencies:** T05, T10, T11.
 
 ---
 

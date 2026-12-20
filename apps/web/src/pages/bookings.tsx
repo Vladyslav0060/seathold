@@ -8,6 +8,8 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { ErrorNotice, LoadingCards } from '@/components/page-feedback'
+import { TicketQrDialog } from '@/components/ticket-qr-dialog'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { useRemote } from '@/hooks/use-remote'
 import { formatCountdown, formatDate, seatLabel } from '@/lib/format'
 import { clearStoredHold, notifyHoldChanged, watchHoldChanges } from '@/lib/hold-storage'
@@ -19,7 +21,12 @@ function ReservationDetails({ booking }: { booking: Booking | PendingBooking }) 
     <h3 className="text-lg font-semibold">{booking.show.name}</h3>
     <p className="text-sm text-muted-foreground">{booking.show.city} · {formatDate(booking.show.startsAt)}</p>
     <ul className="flex flex-wrap gap-2" aria-label={booking.status === 'pending' ? 'Reserved seats' : 'Booked seats'}>
-      {booking.seats.map(seat => <li key={seat.id}><Badge variant="outline">{seatLabel(seat)}</Badge></li>)}
+      {booking.status === 'confirmed'
+        ? booking.seats.map(seat => <li key={seat.id} className="flex flex-wrap items-center gap-1">
+          <Badge variant="outline">{seatLabel(seat)}</Badge>
+          <TicketQrDialog ticket={seat} showName={booking.show.name} />
+        </li>)
+        : booking.seats.map(seat => <li key={seat.id}><Badge variant="outline">{seatLabel(seat)}</Badge></li>)}
     </ul>
     <p className="text-sm text-muted-foreground">
       {booking.status === 'pending' ? `Reserved ${formatDate(booking.createdAt)}` : `Booked ${formatDate(booking.bookedAt)}`}
@@ -114,7 +121,7 @@ export function Bookings({ api, userId }: { api: Api; userId: string }) {
     }
   }
 
-  return <section className="grid gap-6">
+  return <TooltipProvider><section className="grid gap-6">
     <div><h1 className="text-3xl font-semibold tracking-tight">My Bookings</h1>
       <p className="mt-1 text-muted-foreground">Your confirmed tickets and seat reservations.</p></div>
     {loading && <LoadingCards />}
@@ -150,5 +157,5 @@ export function Bookings({ api, userId }: { api: Api; userId: string }) {
         </CardContent>
       </Card>)}
     </section>}
-  </section>
+  </section></TooltipProvider>
 }
