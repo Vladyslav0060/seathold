@@ -52,6 +52,9 @@ describe('seat holds API', () => {
     const initial = await seats()
     expect(initial.status).toBe(200)
     expect(initial.headers['cache-control']).toBe('no-store')
+    expect(initial.body).toEqual({ show: expect.objectContaining({ id: showId, name: expect.any(String),
+      type: expect.any(String), city: expect.any(String), startsAt: expect.any(String) }),
+    seats: expect.any(Array), activeHolds: [], selectedHoldStatus: null, serverNow: initialTime })
     expect(initial.body.seats).toEqual(Array.from({ length: 100 }, (_, index) => {
       const rowNumber = Math.floor(index / 10) + 1
       const seatNumber = index % 10 + 1
@@ -78,6 +81,67 @@ describe('seat holds API', () => {
       expect(state(theirs.body, id)).toBe('held_by_other')
       expect(state(otherShow.body, id)).toBe('available')
     }
+    expect(mine.body.activeHolds).toEqual(expect.arrayContaining([single.body, multiple.body]))
+    expect(mine.body.activeHolds).toHaveLength(2)
+    expect(theirs.body.activeHolds).toEqual([])
+    expect(otherShow.body.activeHolds).toEqual([])
+  })
+
+  it('returns only the current show and owner holds, with the selected hold status', async () => {
+    const mine = (await hold(['seat-1-2', 'seat-1-10', 'seat-2-2'])).body
+    const another = (await hold(['seat-1-3'])).body
+    const otherOwner = (await hold(['seat-1-4'], bob)).body
+    const otherShow = (await hold(['seat-1-2'], alice, 'show-02')).body
+    const selected = await seats().query({ holdId: mine.id })
+    expect(selected.status).toBe(200)
+    expect(selected.body.selectedHoldStatus).toBe('active')
+    expect(selected.body.activeHolds).toHaveLength(2)
+    expect(selected.body.activeHolds).toEqual(expect.arrayContaining([mine, another]))
+    expect(selected.body.activeHolds).not.toContainEqual(otherOwner)
+    expect(JSON.stringify(selected.body)).not.toContain(otherOwner.id)
+    expect(JSON.stringify(selected.body)).not.toContain(otherShow.id)
+    for (const id of ['unknown', otherOwner.id, otherShow.id]) {
+      const response = await seats().query({ holdId: id })
+      expect(response.status).toBe(200)
+      expect(response.body.selectedHoldStatus).toBeNull()
+    }
+    expect((await seats(bob).query({ holdId: mine.id })).body.selectedHoldStatus).toBeNull()
+    expect((await seats(alice, 'show-02').query({ holdId: mine.id })).body.selectedHoldStatus).toBeNull()
+    for (const query of ['holdId=', 'holdId=+abc', 'holdId=a&holdId=b']) {
+      const response = await request(app).get(`/shows/${showId}/seats?${query}`).auth(alice, { type: 'bearer' })
+      expect(response.status).toBe(400)
+      expect(response.body.error.code).toBe('INVALID_INPUT')
+    }
+  })
+
+  it('projects selected terminal statuses without exposing tickets or booking details', async () => {
+    const cancelled = (await hold(['seat-1-1'])).body.id
+    const paid = (await hold(['seat-1-2'])).body.id
+    const expiring = (await hold(['seat-1-3'])).body.id
+    expect((await request(app).post(`/holds/${cancelled}/cancel`).auth(alice, { type: 'bearer' })).status).toBe(200)
+    const purchase = await request(app).post(`/holds/${paid}/pay`).auth(alice, { type: 'bearer' })
+      .send({ result: 'success' })
+    expect(purchase.status).toBe(200)
+    const ticket = purchase.body.booking.seats[0].qrPayload
+    expect(ticket).toMatch(/^seathold:v1:/)
+    clock.advance(299_999)
+    const unexpired = await seats().query({ holdId: expiring })
+    expect(unexpired.body.selectedHoldStatus).toBe('active')
+    expect(unexpired.body.activeHolds).toHaveLength(1)
+    clock.advance(1)
+    for (const [id, status] of [[cancelled, 'cancelled'], [paid, 'confirmed'], [expiring, 'expired']]) {
+      const response = await seats().query({ holdId: id })
+      expect(response.status).toBe(200)
+      expect(response.body.selectedHoldStatus).toBe(status)
+      expect(response.body.serverNow).toBe('2026-01-01T12:05:00.000Z')
+      expect(response.body.activeHolds).toEqual([])
+      expect(JSON.stringify(response.body)).not.toContain(ticket)
+      expect(response.body).not.toHaveProperty('bookings')
+      expect((await seats(bob).query({ holdId: id })).body.selectedHoldStatus).toBeNull()
+    }
+    expect(db.prepare('SELECT status FROM holds WHERE id = ?').get(expiring)).toEqual({ status: 'active' })
+    expect((await hold(['seat-1-3'], bob)).status).toBe(201)
+    expect((await seats().query({ holdId: expiring })).body.selectedHoldStatus).toBe('expired')
   })
 
   it('rejects acquisition by either owner or another user and preserves all other seats', async () => {

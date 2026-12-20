@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import type { CancellationResponse, Hold, HoldStatus, Seat, SeatContext, SeatPosition, Show } from '@seathold/contracts'
 import type { Clock } from './clock.js'
 import { writeTransaction } from './db/database.js'
 
@@ -9,14 +10,20 @@ export class HoldError extends Error {
   }
 }
 
-export type HoldStatus = 'active' | 'expired' | 'confirmed' | 'cancelled'
-
 type TargetSeat = {
   hold_id: string | null
   booking_id: string | null
   hold_status: HoldStatus | null
   expires_at: number | null
 }
+
+type SeatContextRow = Omit<Show, 'startsAt'> & {
+  starts_at: number
+  selected_hold_status: HoldStatus | null
+  hold_id: string | null
+  hold_expires_at: number | null
+} & ({ seatId: null; rowNumber: null; seatNumber: null; state: null } |
+  (Omit<Seat, 'id'> & { seatId: string }))
 
 export function createHolds(db: DatabaseSync, clock: Clock, holdDurationSeconds = 300) {
   const durationMs = holdDurationSeconds * 1000
@@ -32,24 +39,59 @@ export function createHolds(db: DatabaseSync, clock: Clock, holdDurationSeconds 
   }
 
   return {
-    listSeats(showId: string, userId: string) {
-      requireShow(showId)
-      return db.prepare(`SELECT seats.id, seats.row_number AS rowNumber, seats.seat_number AS seatNumber,
+    seatContext(showId: string, userId: string, selectedHoldId?: string): SeatContext {
+      const now = clock.now().getTime()
+      // One statement reads the show, seat ownership and selected hold from the same snapshot.
+      const rows = db.prepare(`SELECT shows.id, shows.name, shows.type, shows.city, shows.starts_at,
+        seats.id AS seatId, seats.row_number AS rowNumber, seats.seat_number AS seatNumber,
         CASE
+          WHEN seats.id IS NULL THEN NULL
           WHEN show_seats.booking_id IS NOT NULL THEN 'sold'
-          WHEN show_seats.hold_id IS NULL OR holds.status = 'expired'
-            OR (holds.status = 'active' AND holds.expires_at <= ?) THEN 'available'
+          WHEN holds.id IS NULL OR holds.status != 'active' OR holds.expires_at <= ? THEN 'available'
           WHEN holds.user_id = ? THEN 'held_by_me'
           ELSE 'held_by_other'
-        END AS state
-        FROM show_seats
-        JOIN seats ON seats.id = show_seats.seat_id
+        END AS state,
+        own_hold.id AS hold_id, own_hold.expires_at AS hold_expires_at,
+        CASE WHEN selected_hold.status = 'active' AND selected_hold.expires_at <= ?
+          THEN 'expired' ELSE selected_hold.status END AS selected_hold_status
+        FROM shows
+        LEFT JOIN show_seats ON show_seats.show_id = shows.id
+        LEFT JOIN seats ON seats.id = show_seats.seat_id
         LEFT JOIN holds ON holds.id = show_seats.hold_id
-        WHERE show_seats.show_id = ?
-        ORDER BY seats.row_number, seats.seat_number`).all(clock.now().getTime(), userId, showId)
+        LEFT JOIN holds AS own_hold ON own_hold.id = holds.id
+          AND own_hold.user_id = ? AND own_hold.status = 'active' AND own_hold.expires_at > ?
+        LEFT JOIN holds AS selected_hold ON selected_hold.id = ?
+          AND selected_hold.user_id = ? AND selected_hold.show_id = shows.id
+        WHERE shows.id = ?
+        ORDER BY seats.row_number, seats.seat_number`)
+        .all(now, userId, now, userId, now, selectedHoldId ?? null, userId, showId) as SeatContextRow[]
+      const [first] = rows
+      if (!first) throw new HoldError('SHOW_NOT_FOUND', 'Show not found')
+      const show: Show = {
+        id: first.id, name: first.name, type: first.type, city: first.city,
+        startsAt: new Date(first.starts_at).toISOString(),
+      }
+      const seats: Seat[] = []
+      const activeHolds = new Map<string, Hold>()
+      for (const row of rows) {
+        if (row.seatId === null) continue
+        const seat: SeatPosition = { id: row.seatId, rowNumber: row.rowNumber, seatNumber: row.seatNumber }
+        seats.push({ ...seat, state: row.state })
+        if (row.hold_id !== null && row.hold_expires_at !== null) {
+          let hold = activeHolds.get(row.hold_id)
+          if (!hold) {
+            hold = { id: row.hold_id, showId, seatIds: [], expiresAt: new Date(row.hold_expires_at).toISOString() }
+            activeHolds.set(row.hold_id, hold)
+          }
+          hold.seatIds.push(row.seatId)
+        }
+      }
+      for (const hold of activeHolds.values()) hold.seatIds.sort()
+      return { show, seats, activeHolds: [...activeHolds.values()], serverNow: new Date(now).toISOString(),
+        selectedHoldStatus: first.selected_hold_status }
     },
 
-    cancel(holdId: string, userId: string) {
+    cancel(holdId: string, userId: string): CancellationResponse {
       return writeTransaction(db, () => {
         const hold = db.prepare('SELECT status, expires_at FROM holds WHERE id = ? AND user_id = ?')
           .get(holdId, userId) as { status: HoldStatus; expires_at: number } | undefined
@@ -70,7 +112,7 @@ export function createHolds(db: DatabaseSync, clock: Clock, holdDurationSeconds 
       })
     },
 
-    acquire(showId: string, seatIds: string[], userId: string) {
+    acquire(showId: string, seatIds: string[], userId: string): Hold {
       const sortedSeatIds = [...seatIds].sort()
       return writeTransaction(db, () => {
         const now = clock.now().getTime()

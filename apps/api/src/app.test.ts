@@ -79,6 +79,42 @@ describe('health and authentication', () => {
     expect(response.status).toBe(400)
     expect(response.body.error.code).toBe('INVALID_INPUT')
   })
+  it.each([
+    '/shows/%E0%A4%A/seats',
+    '/shows/%ZZ/seats',
+    '/shows?search=%',
+    '/shows?search=%C3%28',
+  ])('rejects malformed URL %s as invalid input', async url => {
+    const response = await request(app).get(url)
+    expect(response.status).toBe(400)
+    expect(response.body.error.code).toBe('INVALID_INPUT')
+  })
+  it.each([
+    ['Content-Type', 'application/json; charset=iso-8859-1'],
+    ['Content-Type', 'application/json; charset=utf-invalid'],
+    ['Content-Encoding', 'unsupported'],
+  ])('rejects unsupported request %s %s', async (header, value) => {
+    const response = await request(app).post('/auth/login').type('json').set(header, value).send('{}')
+    expect(response.status).toBe(415)
+    expect(response.body.error.code).toBe('UNSUPPORTED_ENCODING')
+  })
+  it('preserves the body size limit for JSON and other content types', async () => {
+    for (const type of ['application/json', 'text/plain']) {
+      const response = await request(app).post('/auth/login').type(type).send('x'.repeat(16_385))
+      expect(response.status).toBe(413)
+      expect(response.body.error.code).toBe('PAYLOAD_TOO_LARGE')
+    }
+  })
+  it('rejects unexpected GET bodies, including empty JSON objects and non-JSON input', async () => {
+    const { body } = await login()
+    for (const path of ['/health', '/shows', '/me', '/shows/show-01/seats', '/me/bookings']) {
+      for (const [type, content] of [['application/json', '{}'], ['text/plain', 'not empty']]) {
+        const response = await request(app).get(path).auth(body.token, { type: 'bearer' }).type(type).send(content)
+        expect(response.status).toBe(400)
+        expect(response.body.error.code).toBe('INVALID_INPUT')
+      }
+    }
+  })
   it('preserves usable sessions when the database is reopened', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'seathold-auth-'))
     let persisted = openDatabase(join(directory, 'test.sqlite'))
@@ -110,18 +146,22 @@ describe('GET /shows', () => {
       ['a', 'Evening Concert', 'concert', 'Warsaw', '2026-02-01T23:59:59.999Z'],
       ['b', 'Evening Concert 100%_live', 'concert', 'Warsaw', '2026-02-02T00:00:00.000Z'],
       ['c', 'Stage Stories', 'theatre', 'Krakow', '2026-02-02T23:59:59.999Z'],
-      ['d', 'Movie Night', 'cinema', 'Warsaw', '2026-02-03T00:00:00.000Z'],
+      ['d', 'Match Night', 'sport', 'Warsaw', '2026-02-03T00:00:00.000Z'],
       ['e', 'Another concert', 'concert', 'Gdansk', '2026-02-02T00:00:00.000Z'],
+      ['f', 'Comedy Night', 'stand-up', 'Poznan', '2026-02-03T19:00:00.000Z'],
     ]) insert.run(id, 'venue-1', name, type, city, Date.parse(startsAt))
   })
   it.each([
-    [{}, ['a', 'b', 'e', 'c', 'd']],
+    [{}, ['a', 'b', 'e', 'c', 'd', 'f']],
     [{ search: 'eVENing' }, ['a', 'b']],
     [{ type: 'concert' }, ['a', 'b', 'e']],
+    [{ type: 'theatre' }, ['c']],
+    [{ type: 'sport' }, ['d']],
+    [{ type: 'stand-up' }, ['f']],
     [{ city: 'Warsaw' }, ['a', 'b', 'd']],
     [{ city: 'warsaw' }, []],
     [{ dateFrom: '2026-02-02', dateTo: '2026-02-02' }, ['b', 'e', 'c']],
-    [{ dateFrom: '2026-02-02' }, ['b', 'e', 'c', 'd']],
+    [{ dateFrom: '2026-02-02' }, ['b', 'e', 'c', 'd', 'f']],
     [{ dateTo: '2026-02-02' }, ['a', 'b', 'e', 'c']],
     [{ search: 'evening', type: 'concert', city: 'Warsaw', dateFrom: '2026-02-02', dateTo: '2026-02-02' }, ['b']],
     [{ search: '%_' }, ['b']],
@@ -135,7 +175,7 @@ describe('GET /shows', () => {
   })
   it.each([
     'type=opera', 'dateFrom=2026-02-30', 'dateTo=not-a-date',
-    'dateFrom=2026-03-01&dateTo=2026-02-01', 'type=concert&type=cinema',
+    'dateFrom=2026-03-01&dateTo=2026-02-01', 'type=concert&type=sport', 'type=cinema',
     'userId=user-alice', 'search=', 'dateFrom=2026-02-02T00:00:00Z',
   ])('rejects invalid query %s', async query => {
     const response = await request(app).get(`/shows?${query}`)

@@ -8,17 +8,20 @@
     "node": ">=24.0.0"
   },
   "workspaces": [
-    "apps/*"
+    "apps/*",
+    "packages/*"
   ],
   "scripts": {
     "db:init": "npm run db:init -w @seathold/api",
     "dev": "turbo run dev",
-    "build": "npm run build --workspaces",
+    "build": "npm run build --workspaces --if-present",
     "test": "vitest run",
-    "typecheck": "npm run typecheck --workspaces",
-    "lint": "npm run lint -w @seathold/web"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint -w @seathold/web",
+    "test:e2e": "node scripts/run-e2e.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "turbo": "^2.11.17",
     "vitest": "^5.1.2"
   }
