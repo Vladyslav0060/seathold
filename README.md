@@ -125,7 +125,7 @@ See [DECISIONS.md](DECISIONS.md) for locking, expiration, late payment and AI re
 
 - Payment is simulated. Real payment processing, voids, refunds and reconciliation are excluded.
 - The catalogue is seeded and registration, password reset, guest checkout, admin UI and
-  QR tickets are excluded. There is no session refresh or server-side logout.
+  ticket scanning and admission tracking are excluded. There is no session refresh or server-side logout.
 - Seat availability refreshes on demand and after relevant actions. Open tabs of the same
   browser notify one another after cancellation and checkout. Server-pushed live updates and
   background cleanup are excluded. Expired holds can remain stored until a relevant write.
@@ -140,7 +140,10 @@ See [DECISIONS.md](DECISIONS.md) for locking, expiration, late payment and AI re
 Sign in at `/login`, browse and filter `/shows`, choose seats and checkout at `/shows/:showId`,
 and view confirmed tickets and unexpired seat reservations at `/bookings`. Pending reservations
 show their remaining time and can be cancelled there after confirmation, immediately releasing
-all reserved seats. The browser retains the session and active hold metadata in tab-scoped session
+all reserved seats. Each confirmed seat has a QR button that opens its ticket in a fullscreen
+dialog on mobile or a large centered dialog on wider screens. The QR encodes a persistent
+server-issued ticket token. Treat the displayed code as a bearer credential because anyone
+with a copy can present it. The browser retains the session and active hold metadata in tab-scoped session
 storage and checks cached holds against the server when returning to the seat screen or after
 receiving a hold-change notification. Sign out
 from the navigation bar to switch accounts. The server decides whether payment or cancellation can succeed.
@@ -226,7 +229,11 @@ without database details.
   pending entries contain `{id, holdId, status: "pending", createdAt, expiresAt, show, seats}`
   with `id` equal to `holdId`. Show includes `{id, name, type, city, startsAt}` and seats include
   `{id, rowNumber, seatNumber}`, ordered by row and seat number. Only active holds with
-  `expiresAt > serverNow` appear. The `bookings` array is empty if the owner has neither confirmed
+  `expiresAt > serverNow` appear. Confirmed seats additionally have `qrPayload`
+  (`seathold:v1:<token>`, or `null` if unavailable), also returned by successful checkout.
+  Each token is unique to a purchased show-seat, persisted across retries and restarts, and
+  backfilled by migration v4 for previous purchases. Pending seats contain only their position.
+  The `bookings` array is empty if the owner has neither confirmed
   bookings nor active holds. The API rejects supplied identity fields and returns `401 UNAUTHORIZED`
   for missing or invalid authentication.
 

@@ -200,6 +200,35 @@ describe('required reservation KPIs', () => {
 })
 
 
+it('returns the same ticket tokens for concurrent successful payments across independent connections', async () => {
+  const [buyer] = buyers
+  const held = await acquire(buyer.token, ['seat-1', 'seat-2'])
+  expect(held.status).toBe(201)
+  const holdId = held.body.id as string
+  const workers: Worker[] = []
+  try {
+    const ports = await startContendingServers(2, workers)
+    const responses = await Promise.all(ports.map(port => fetch(`http://127.0.0.1:${port}/holds/${holdId}/pay`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${buyer.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ result: 'success' }),
+      signal: AbortSignal.timeout(15_000),
+    })))
+    expect(responses.map(response => response.status)).toEqual([200, 200])
+    const [first, second] = await Promise.all(responses.map(response => response.json()))
+    expect(second).toEqual(first)
+    expect(db.prepare('SELECT id FROM bookings').all()).toEqual([{ id: first.booking.id }])
+    const tokens = db.prepare('SELECT ticket_token FROM show_seats ORDER BY seat_id').all().map(row => row.ticket_token)
+    expect(tokens).toEqual([expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), expect.stringMatching(/^[A-Za-z0-9_-]{43}$/)])
+    expect(new Set(tokens).size).toBe(2)
+    expect(first.booking.seats.map((seat: { qrPayload: string }) => seat.qrPayload))
+      .toEqual(tokens.map(token => `seathold:v1:${token}`))
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally {
+    await Promise.all(workers.map(worker => worker.terminate()))
+  }
+}, 30_000)
+
 it('serializes cancellation and payment across independent SQLite connections', async () => {
   const [buyer, nextBuyer] = buyers
   const held = await acquire(buyer.token, ['seat-1', 'seat-2'])
@@ -220,11 +249,13 @@ it('serializes cancellation and payment across independent SQLite connections', 
     expect([cancelled.status, paid.status].sort()).toEqual([200, 409])
     const [cancelBody, payBody] = await Promise.all([cancelled.json(), paid.json()])
     const bookingRows = db.prepare('SELECT * FROM bookings').all()
+    const ticketTokens = db.prepare('SELECT ticket_token FROM show_seats ORDER BY seat_id').all().map(seat => seat.ticket_token)
     if (cancelled.status === 200) {
       expect(cancelBody).toEqual({ holdId, status: 'cancelled' })
       expect(payBody.error.code).toBe('HOLD_CANCELLED')
       expect(holds()).toEqual([{ id: holdId, user_id: buyer.id, status: 'cancelled', expires_at: initialTime + 300_000 }])
       expect(bookingRows).toEqual([])
+      expect(ticketTokens).toEqual([null, null])
       expect(seats()).toEqual(['seat-1', 'seat-2'].map(seat_id => ({ seat_id, hold_id: null, booking_id: null })))
       expect((await acquire(nextBuyer.token, ['seat-1', 'seat-2'])).status).toBe(201)
     } else {
@@ -232,6 +263,10 @@ it('serializes cancellation and payment across independent SQLite connections', 
       expect(holds()).toEqual([{ id: holdId, user_id: buyer.id, status: 'confirmed', expires_at: initialTime + 300_000 }])
       expect(bookingRows).toEqual([expect.objectContaining({ id: payBody.booking.id, hold_id: holdId, user_id: buyer.id })])
       expect(seats()).toEqual(['seat-1', 'seat-2'].map(seat_id => ({ seat_id, hold_id: null, booking_id: payBody.booking.id })))
+      expect(ticketTokens).toEqual([expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), expect.stringMatching(/^[A-Za-z0-9_-]{43}$/)])
+      expect(new Set(ticketTokens).size).toBe(2)
+      expect(payBody.booking.seats.map((seat: { qrPayload: string }) => seat.qrPayload))
+        .toEqual(ticketTokens.map(token => `seathold:v1:${token}`))
       expect((await acquire(nextBuyer.token, ['seat-1', 'seat-2'])).status).toBe(409)
     }
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
