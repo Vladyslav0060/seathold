@@ -68,7 +68,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T10 | DONE | P0 | Frontend infrastructure and UI setup | 0.5–1 hour | T01, T09 |
 | T06 | DONE | P0 | Frontend flow: login, shows, seats, checkout, bookings | 1.5–2 hours | T03, T04, T05, T10 |
 | T07 | DONE | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
-| T08 | TODO | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
+| T08 | DONE | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
 | T11 | DONE | P1 | Pending bookings and hold cancellation | 2–3 hours | T04, T05, T06, T07 |
 
@@ -420,6 +420,15 @@ Make the repository understandable, reproducible and honest about trade-offs.
 - No secrets, database artifacts, debug logs or dead code are committed.
 - Git history shows small, meaningful implementation steps.
 - Any incomplete or cut feature is stated explicitly rather than hidden.
+
+**Handoff**
+
+- Status: DONE
+- Last verified commit: `372248e` (documentation; final status recorded in the following handoff commit).
+- Completed: reviewer setup in two commands, demo credentials, two-user walkthrough, architecture summary, API contracts and explicit scope limitations in README; three mandatory architecture decisions and observed AI mistakes in DECISIONS; stable transaction, clock and verification rules in AGENTS. Reviewed tracked source and Git history through the T07 merge, including prior implementation and handoff commits.
+- Remaining: none for T08.
+- Verification: on Node.js 24.19.0 and npm 11.17.0, `npm ci` succeeded (0 vulnerabilities); `npm run build`, `npm run typecheck`, `npm run lint`, `npm test` (72 tests, 6 files), API TypeScript unused-locals/parameters check and `git diff --check` passed. `npm run dev` with a fresh temporary database and alternate ports initialized SQLite and started both servers. In separate browser tabs, Alice and Bob signed in, Alice filtered the catalogue by name/type/city, held two seats and encountered a failed payment before successful retry; Bob's overlapping two-seat hold was rejected atomically, the unclaimed third seat stayed available, and Bob later bought it. Each user saw only their own booking after checkout; Alice's list remained isolated after reload. Direct SQLite verification showed Alice's two confirmed seats, Bob's one confirmed seat, no active holds and no foreign-key violations. Ctrl+C stopped the test servers. Tracked-file review found no local database, build/dependency artifacts, private-key/token patterns or debug-only logging; demo credentials are intentional.
+- Known issues: lint reports the two pre-existing shadcn Button/Badge Fast Refresh warnings; npm reports pending install-script allowlisting warnings for esbuild and fsevents, with installation and build successful. The standard development ports were already occupied, so manual verification used ports 13080/15180 and preserved the existing database. Date filtering and exact expiry boundaries were covered by automated tests; the manual browser walkthrough verified the name/type/city filters.
 
 **Dependencies:** T01–T07.
 

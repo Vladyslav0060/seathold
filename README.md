@@ -1,14 +1,16 @@
 # SeatHold Lite
 
-React + Express workspace with SQLite, demo data, authentication, show discovery, atomic seat holds,
-mock checkout and user-scoped bookings, with a React interface for signing in, discovering shows,
-selecting seats, completing mock checkout and viewing bookings.
+SeatHold Lite lets two demo buyers discover shows, reserve one or more seats for five minutes,
+simulate payment and view their own confirmed bookings. Atomic reservation and checkout
+transactions prevent double allocation even when buyers compete for the same seat.
+
+## Run locally
 
 Requires Node.js 24+ and npm. SQLite uses Node's built-in `node:sqlite`;
 no Docker or database server is required.
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
@@ -30,23 +32,48 @@ The API opens the database and applies pending migrations at startup; it does no
 `HOLD_DURATION_SECONDS` defaults to 300 (five minutes) and must be a positive integer
 within the supported timestamp range. It can be set in the shell or `.env`.
 
-Demo credentials:
+## Demo credentials
 
 | Email | Password |
 | --- | --- |
 | alice@example.com | AliceDemo123! |
 | bob@example.com | BobDemo123! |
 
+The credentials above are intentionally public demo values.
 Passwords are stored as salted scrypt hashes (`scrypt:<hex salt>:<hex key>`, 64-byte key,
 Node default parameters). The seed creates one demo venue, 100 physical seats in rows
 1–10 and columns 1–10, 50 English-named shows in Polish cities, and 100 available seats
 per show. IDs and catalogue generation are stable; salts are random. Dates span days
 1–30 after the first initialization's UTC calendar date at 19:00 UTC. Demo Hall is a
-shared synthetic layout for all cities, rather than a real venue address.
+shared synthetic layout for all cities. Seed dates and bookings persist across restarts.
+To start a separate demo without affecting the existing data, use a fresh database path
+via `DATABASE_PATH`.
 
-Database timestamps are UTC Unix milliseconds. Time-dependent services take a `Clock`
-(`now(): Date`); `systemClock` supplies production time and `FakeClock` advances without
-waiting in tests. Seed generation receives this dependency explicitly.
+## Reviewer walkthrough
+
+Use a fresh database for this walkthrough, or choose a show with all three seats available.
+
+1. Sign in as Alice and open a show from the catalogue. Try the name, type, city
+   and UTC date filters.
+2. In a separate browser tab, sign in as Bob and open the same show. Select seats
+   1 and 3 of row 1 without submitting.
+3. As Alice, select seats 1 and 2 of row 1 and click **Hold 2 seats**. Observe the
+   five-minute countdown and the seats marked **Held by you**.
+4. As Bob, submit the earlier selection. The overlapping seat causes a conflict,
+   both of Alice's seats are marked **Held by someone else**, and seat 3 remains
+   available.
+5. As Alice, simulate a failed payment, then a successful one within the hold.
+   Open **My Bookings** and verify the two confirmed seats.
+6. As Bob, refresh the seat map and verify both seats are sold. Open **My Bookings**
+   to see an empty list, then reserve and buy seat 3. Each buyer sees only their own
+   confirmed booking, including after reload.
+
+For a quick expiry demonstration, start the app with `HOLD_DURATION_SECONDS=10 npm run dev`
+after stopping the existing instance. Hold an available seat and wait for the expiry.
+Refresh the other buyer's seat map and acquire the seat again. The automated tests verify
+the exact expiry boundary and rejection of late payment without real-time delays.
+
+## Quality checks
 
 ```sh
 npm run build
@@ -64,17 +91,43 @@ competing HTTP requests across five API worker threads and assert exactly one `2
 `409 SEAT_UNAVAILABLE` responses, with one active hold in SQLite. They also verify seat
 availability and reacquisition at the exact fake-clock expiry boundary and all-or-nothing
 multi-seat acquisition. The focused suite passed five consecutive runs; the full suite
-passed 72 tests from a clean install.
+passed 72 tests from a clean install. Build and typecheck passed. Lint passed with
+two existing Fast Refresh warnings in the shadcn Button and Badge components.
 
-Build outputs live in each
-app's ignored `dist/` directory. After building, `npm start -w @seathold/api`
+Build outputs live in each app's ignored `dist/` directory. After building, `npm start -w @seathold/api`
 runs the API; `npm run preview -w @seathold/web` previews the frontend build.
 
-`apps/api/src/app.ts` defines HTTP behavior separately from the listener.
-`apps/web` uses Vite, React Router, Tailwind CSS v4 and shadcn/ui (Radix, Nova,
-neutral light theme). Both apps use
-strict TypeScript. Root scripts coordinate npm workspaces; npm's lockfile is committed.
-Reservation writes use explicit SQL and short SQLite write transactions.
+## Architecture
+
+```text
+Browser (React / Vite / React Router)
+  -> /api proxy -> Express (app.ts, Zod request validation)
+      -> auth.ts / shows.ts / holds.ts / bookings.ts
+          -> node:sqlite (db/database.ts, schema.ts, seed.ts)
+```
+
+The API is a modular monolith. Authentication derives identity from an opaque bearer
+session, and services receive a server clock. SQLite stores users, sessions, shows,
+physical seats, per-show seat ownership, holds and bookings. Each show-seat row can
+have one hold or one booking. Timestamps are UTC Unix milliseconds. `systemClock`
+supplies production time and `FakeClock` advances deterministically in tests.
+Reservation and payment writes acquire a
+`BEGIN IMMEDIATE` transaction before checking eligible seats; the checkout commits
+the booking, seat ownership transfer and hold confirmation atomically.
+The frontend uses Tailwind CSS v4 and shadcn/ui (Radix, Nova, neutral light theme).
+See [DECISIONS.md](DECISIONS.md) for locking, expiration, late payment and AI review evidence.
+
+## MVP scope and limitations
+
+- Payment is simulated. Real payment processing, voids, refunds and reconciliation are excluded.
+- The catalogue is seeded and registration, password reset, guest checkout, admin UI and
+  QR tickets are excluded. There is no session refresh or server-side logout.
+- Seat availability refreshes on demand and after relevant actions. Live updates and
+  background cleanup are excluded. Expired holds can remain stored until a relevant write.
+- The SQLite file uses serialized writes and a bounded busy timeout. Multi-host deployment,
+  production hardening and load testing beyond the required contention test are outside the MVP.
+- The browser stores bearer sessions and hold metadata in tab-scoped session storage.
+  The countdown depends on the browser clock, while eligibility is determined by the server.
 
 ## Frontend setup
 

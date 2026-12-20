@@ -1,12 +1,12 @@
 # SeatHold Lite — decisions
 
-Status: T02 implementation verified. SQLite was explicitly confirmed by the user during T01.
+MVP architecture and verification record. SQLite was explicitly confirmed by the user during T01.
 
 ## 1. Seat ownership and locking
 
 - Considered: PostgreSQL row locks; SQLite write transactions.
 - Chosen: SQLite via Node.js `node:sqlite`, a local database file and explicit SQL. Acquire the database write lock with `BEGIN IMMEDIATE` before validating and acquiring every requested seat in one transaction. Process seats in stable order.
-- Trade-off: no database server or Docker setup; writes are serialized. Configure busy handling and keep transactions short. T07 must verify contention through independent connections to the same file.
+- Trade-off: local startup needs no database server or Docker setup. SQLite serializes writes, so throughput is constrained by transaction duration. Connections use a five-second busy timeout and services keep write transactions short.
 - T04 uses the existing transaction helper and SQLite busy timeout. Acquisition takes the write lock before reading time or validating target rows, visits sorted seat IDs, and rolls back cleanup and acquisition together if a target is unavailable.
 - T07 verification: 50 authenticated buyers submitted competing HTTP requests across five API workers with independent connections to one file-backed database. A synchronized first request on each worker ensures overlapping contenders. Five consecutive focused runs verified exactly one `201`, 49 `409 SEAT_UNAVAILABLE` responses, one active hold belonging to the winner and no partial seat assignment. The dedicated multi-seat conflict test verified that the available seat stayed unassigned. No locking changes were needed.
 
@@ -29,14 +29,22 @@ Status: T02 implementation verified. SQLite was explicitly confirmed by the user
 
 ## 4. AI workflow and review evidence
 
-Use one task per session, focused verification and a truthful handoff in `TASKS.md`.
-Record a real AI mistake here when observed: original behavior, how review or a test exposed it, the fix and verification.
+Use one task per session. The assistant implements the selected task from `TASKS.md` under the rules in `AGENTS.md`, runs its checks and records the verified handoff. Implementation and handoff commits preserve the review history. The user reviews focused changes and can correct architectural choices before subsequent tasks build on them.
+
+The following are observed mistakes recorded during implementation. Each entry describes the original problem, the detection method and the correction.
+
 - T01 observed mistake: the assistant followed stale PostgreSQL instructions, adding Compose despite the user's intended SQLite choice. The user caught the mismatch before any database implementation. Fix: remove Compose and align TASKS.md, AGENTS.md and this decision with SQLite; verify no PostgreSQL runtime configuration remains.
 - T04 observed mistake: the initial configuration change read `HOLD_DURATION_SECONDS` in the API listener but omitted it from Turbo's strict-mode environment allowlist. Inspection of `turbo.json` caught the omission. Fix: pass the variable through to the dev task. The Turbo dry run confirmed the shell override reaches the task, and a live built-API check verified the configured duration in the database.
 - T10 observed mistake: the first shadcn CLI invocation used the generated style name (`radix-nova`) as the preset name. The CLI rejected it. Fix: use `--base radix --preset nova`; initialization succeeded and generated the intended neutral Radix Nova configuration. Build and browser verification passed.
 - T06 observed mistake: the initial seat grid used a 340px minimum width, causing the tenth column to be partially hidden at a 390px mobile viewport. Browser screenshot inspection exposed the issue. Fix: reduce the minimum grid width to 288px and keep horizontal scrolling available for narrower viewports. A repeated browser flow and screenshot confirmed all ten columns fit at 390px without document overflow.
 
 - T11 observed mistake: the first cached-hold reconciliation updated React state synchronously inside an effect, triggering a `react(set-state-in-effect)` lint warning. Fix: reconcile against the asynchronous bookings response within the seat-page load, guard aborted requests and only clear the matching stored hold. Lint then reported only the two pre-existing shadcn warnings.
+
+T08 reviewed the recorded implementation steps in Git history, reran the full suite
+after a clean dependency install and manually exercised the application as Alice and Bob.
+The T04 configuration correction is present in `turbo.json` and the T06 seat-grid
+correction is present in `apps/web/src/pages/seats.tsx`. See the T08 handoff for current
+check results.
 
 ## Workspace handoff
 
@@ -47,8 +55,8 @@ T01 uses npm workspaces `apps/api` and `apps/web`. The original empty `backend/`
 - User choice: generate events over the next 30 days from first initialization; use English event names, Polish cities and Alice/Bob demo logins.
 - Chosen: days 1–30 after the injected clock's UTC calendar date at 19:00 UTC; stable IDs; a transactional seed marker prevents later runs from changing dates or duplicating data. Store timestamps as UTC Unix milliseconds.
 - Trade-off: the demo catalogue eventually becomes historical; normal initialization deliberately preserves it. Demo Hall is one synthetic seat layout reused across cities.
-- Use salted scrypt hashes for seeded passwords, with the stored format documented in README for T03. Login/session behavior remains T03 work.
-- Schema migrations and seed writes each use a short `BEGIN IMMEDIATE` transaction. Foreign keys, unique originating hold per booking and exclusive seat ownership constraints support later reservation services; runtime expiry and checkout validation remain T04/T05 work.
+- Use salted scrypt hashes for seeded passwords, with the stored format documented in README. T03 added login and persisted sessions.
+- Schema migrations and seed writes each use a short `BEGIN IMMEDIATE` transaction. Foreign keys, unique originating hold per booking and exclusive seat ownership constraints support reservation services. T04 and T05 enforce runtime expiry and checkout eligibility.
 - Verification: database smoke tests passed (5 tests); complete suite passed (6 tests); build, type-check and lint passed. Two real `npm run db:init` invocations succeeded. Local HTTP tests and the tsx CLI required running outside the sandbox to open local sockets; this was an environment restriction, not an application failure.
 
 ## T03 — authentication and catalogue defaults

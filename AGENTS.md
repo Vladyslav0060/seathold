@@ -16,9 +16,13 @@ Mark a task DONE only when every Definition of Done item is satisfied.
 ## Domain guardrails
 
 - Derive user identity from server-side authentication and time from an injected clock.
-- Acquire multiple seats atomically in SQLite; use `BEGIN IMMEDIATE` before validation and mutation, and process seats in stable order.
+- Keep HTTP validation and domain error mapping in `apps/api/src/app.ts`. Put persistence rules in the existing services.
+- Use `writeTransaction` from `apps/api/src/db/database.ts` for reservation writes. It acquires `BEGIN IMMEDIATE` before validation and mutation. Process seats in stable order.
+- Treat `expires_at <= now` as expired. Seat reads project availability without writes. Acquisition reclaims the whole expired hold and assigns seats in one transaction.
 - Confirm payment only for an unexpired hold owned by the authenticated user, in the same transaction that creates the booking.
 - Keep repeated successful checkout idempotent and bookings scoped to their owner.
+- For expiry tests, inject `FakeClock`; for contention tests, use independent SQLite connections to the same fresh file-backed database. Preserve the required KPI tests in `apps/api/src/reservation-kpis.test.ts`.
+- Use server responses for seat state and payment results. Browser-held timestamps, session metadata and countdowns are UI state.
 
 ## UI & shadcn/ui rules
 
@@ -34,4 +38,4 @@ Mark a task DONE only when every Definition of Done item is satisfied.
 Keep the MVP a modular monolith with explicit SQL and small services.
 Use the selected task's DoD to choose verification; report actual commands and results.
 Record observed AI mistakes and their fixes in `DECISIONS.md`; never invent review evidence.
-Discover runnable commands from package scripts once T01 creates them.
+Check the root package scripts for runnable commands. For submission verification, run `npm ci`, build, test, typecheck and lint.
