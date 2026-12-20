@@ -3,8 +3,6 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
-.env
-.env.*
 !.env.example
 *.log
 .DS_Store
@@ -13,3 +11,7 @@ coverage/
 *.sqlite-*
 *.db
 *.db-*
+/HANDOFF.MD
+/test-results/
+/playwright-report/
+config.bat

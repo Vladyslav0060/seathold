@@ -21,7 +21,7 @@ export function Shows({ api }: { api: Api }) {
   const load = useCallback((signal: AbortSignal) => api.shows(filters, signal), [api, filters])
   const { data, loading, error, reload } = useRemote(load)
 
-  function update(key: keyof ShowFilters, value: string) {
+  function update<K extends keyof ShowFilters>(key: K, value: ShowFilters[K]) {
     setDraft(current => ({ ...current, [key]: value }))
     setValidation('')
   }
@@ -43,7 +43,7 @@ export function Shows({ api }: { api: Api }) {
 
   return <section className="grid gap-6">
     <div><h1 className="text-3xl font-semibold tracking-tight">Discover shows</h1>
-      <p className="mt-1 text-muted-foreground">Find your next concert, theatre show or movie.</p></div>
+      <p className="mt-1 text-muted-foreground">Find your next concert, theatre show, sporting event or stand-up performance.</p></div>
     <Card>
       <CardContent>
         <form onSubmit={apply} className="grid gap-4">
@@ -51,8 +51,8 @@ export function Shows({ api }: { api: Api }) {
             <div className="grid gap-2"><Label htmlFor="search">Show name</Label>
               <Input id="search" placeholder="Search shows" maxLength={200} value={draft.search} onChange={e => update('search', e.target.value)} /></div>
             <div className="grid gap-2"><Label htmlFor="type">Type</Label>
-              <NativeSelect id="type" className="w-full" value={draft.type} onChange={e => update('type', e.target.value)}>
-                <NativeSelectOption value="">All types</NativeSelectOption><NativeSelectOption value="concert">Concert</NativeSelectOption><NativeSelectOption value="theatre">Theatre</NativeSelectOption><NativeSelectOption value="cinema">Cinema</NativeSelectOption>
+              <NativeSelect id="type" className="w-full" value={draft.type} onChange={e => update('type', e.target.value as ShowFilters['type'])}>
+                <NativeSelectOption value="">All types</NativeSelectOption><NativeSelectOption value="concert">Concert</NativeSelectOption><NativeSelectOption value="theatre">Theatre</NativeSelectOption><NativeSelectOption value="sport">Sport</NativeSelectOption><NativeSelectOption value="stand-up">Stand-up</NativeSelectOption>
               </NativeSelect></div>
             <div className="grid gap-2"><Label htmlFor="city">City</Label>
               <NativeSelect id="city" className="w-full" value={draft.city} onChange={e => update('city', e.target.value)}>

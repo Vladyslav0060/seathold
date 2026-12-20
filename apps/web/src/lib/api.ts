@@ -1,19 +1,14 @@
-export type User = { id: string; email: string }
-export type Session = { token: string; expiresAt: string; user: User }
-export type Show = { id: string; name: string; type: string; city: string; startsAt: string }
-export type ShowFilters = { search: string; type: string; city: string; dateFrom: string; dateTo: string }
-export type SeatPosition = { id: string; rowNumber: number; seatNumber: number }
-export type Ticket = SeatPosition & { qrPayload: string | null }
-export type SeatState = 'available' | 'held_by_me' | 'held_by_other' | 'sold'
-export type Seat = SeatPosition & { state: SeatState }
-export type Hold = { id: string; showId: string; seatIds: string[]; expiresAt: string }
-export type Booking = {
-  id: string; holdId: string; status: 'confirmed'; bookedAt: string; show: Show; seats: Ticket[]
-}
-export type PendingBooking = {
-  id: string; holdId: string; status: 'pending'; createdAt: string; expiresAt: string; show: Show; seats: SeatPosition[]
-}
-export type Payment = { result: 'failure' } | { result: 'success'; booking: Booking }
+import type {
+  BookingsResponse, CancellationResponse, Hold, Payment, PaymentResult, SeatContext,
+  Session, ShowFilters as TransportShowFilters, ShowsResponse, ShowType, User,
+} from '@seathold/contracts'
+
+export type {
+  Booking, Hold, HoldStatus, Payment, PendingBooking, Seat, SeatContext, SeatPosition, SeatState,
+  Session, Show, ShowType, Ticket, User,
+} from '@seathold/contracts'
+
+export type ShowFilters = Required<Omit<TransportShowFilters, 'type'>> & { type: ShowType | '' }
 
 export class ApiError extends Error {
   readonly code: string
@@ -57,15 +52,15 @@ export function createApi(token?: string, onUnauthorized?: () => void) {
       for (const [key, value] of Object.entries(filters ?? {})) {
         if (value.trim()) query.set(key, value.trim())
       }
-      return request<{ shows: Show[] }>(`/shows${query.size ? `?${query}` : ''}`, { signal })
+      return request<ShowsResponse>(`/shows${query.size ? `?${query}` : ''}`, { signal })
     },
-    seats: (showId: string, signal?: AbortSignal) =>
-      request<{ seats: Seat[] }>(`/shows/${encodeURIComponent(showId)}/seats`, { signal }),
+    seats: (showId: string, signal?: AbortSignal, holdId?: string) =>
+      request<SeatContext>(`/shows/${encodeURIComponent(showId)}/seats${holdId === undefined ? '' : `?holdId=${encodeURIComponent(holdId)}`}`, { signal }),
     acquire: (showId: string, seatIds: string[]) => post<Hold>('/holds', { showId, seatIds }),
-    pay: (holdId: string, result: 'success' | 'failure') =>
+    pay: (holdId: string, result: PaymentResult) =>
       post<Payment>(`/holds/${encodeURIComponent(holdId)}/pay`, { result }),
-    cancelHold: (holdId: string) => post<{ holdId: string; status: 'cancelled' }>(`/holds/${encodeURIComponent(holdId)}/cancel`, {}),
-    bookings: (signal?: AbortSignal) => request<{ bookings: (Booking | PendingBooking)[]; serverNow: string }>('/me/bookings', { signal }),
+    cancelHold: (holdId: string) => post<CancellationResponse>(`/holds/${encodeURIComponent(holdId)}/cancel`, {}),
+    bookings: (signal?: AbortSignal) => request<BookingsResponse>('/me/bookings', { signal }),
   }
 }
 

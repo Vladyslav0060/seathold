@@ -72,6 +72,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
 | T11 | DONE | P1 | Pending bookings and hold cancellation | 2–3 hours | T04, T05, T06, T07 |
 | T12 | DONE | P1 | QR codes for confirmed tickets | 2–3 hours | T05, T10, T11 |
+| T13 | DONE | P0 | Final audit corrections and submission readiness | 2–4 hours | T12 |
 
 The official brief is timeboxed to 2–4 hours. The estimates above are safe task ceilings for
 incremental work, not a promise to spend the sum of all timeboxes. With AI assistance, implement
@@ -415,7 +416,7 @@ Make the repository understandable, reproducible and honest about trade-offs.
 **Definition of Done**
 
 - A reviewer can run the app in 3 commands or fewer using only README instructions.
-- All four required deliverables exist: working code/tests, `README.md`, `DECISIONS.md`, `AGENTS.md`.
+- All four required deliverables exist: working code/tests, `README.md`, `DECISIONS.md`, `CLAUDE.md`; `AGENTS.md` is the primary instruction source for Codex.
 - The three mandatory decisions include options considered, chosen approach and accepted trade-off.
 - Build, type-check and tests pass from a clean install.
 - No secrets, database artifacts, debug logs or dead code are committed.
@@ -543,13 +544,44 @@ Allow authenticated users to reveal a unique QR code for every confirmed ticket 
 
 ---
 
+### T13 — Final audit corrections and submission readiness
+
+**Goal**
+
+Resolve the final audit findings and verify the candidate brief deliverables, including an honest compatibility copy of the agent instructions.
+
+**Definition of Done**
+
+- The catalogue supports concert, theatre, sport and stand-up across migration, seed, API and UI; migration retains IDs, dates, reservations, bookings and QR tokens.
+- HTTP input validation is at the application boundary, including malformed URL and unsupported request encodings; client errors have appropriate statuses.
+- The API and frontend share transport contracts. Seat checkout loads only the current show and its owner-scoped hold state.
+- Checkout resumes from server state after response loss, reload or a new session, handles multiple holds and terminal/foreign holds, and retains idempotent payment and cancellation behavior.
+- Countdown rendering is isolated from the seat grid and confirmed booking list; frontend regression tests are reproducible.
+- All required KPI tests, clean install, build, test, typecheck, lint, E2E and diff checks pass; README, DECISIONS and TASKS reflect verified results.
+- CLAUDE.md contains the complete AGENTS.md content and the user's compatibility comment. Public repository and all four deliverables are verified; a PR targeting main records the work.
+
+**Handoff**
+
+- Status: DONE
+- Base: `9735126`; AI workflow correction cherry-picked as `0956e12`. Implementation commits: `2c6ad13`, `0cfef5f`, `2cd49ec`.
+- Completed: v5 catalogue migration and four required show types, shared transport contracts, HTTP validation, show/owner-scoped seat snapshot, server-backed checkout recovery including copied links and multiple holds, isolated countdowns, six checked-in browser regression scenarios, audit documentation and CLAUDE.md compatibility copy.
+- Independent review: fixed stale payment feedback when navigating between holds, stale success banner masking an acquisition conflict, and loss of checkout destination through login. All three are covered by browser regression tests.
+- PR: [#12 — T13 final audit corrections and submission readiness](https://github.com/Vladyslav0060/seathold/pull/12), targeting `main`.
+- Remaining: none for T13.
+- Verification: `npm ci` (463 packages; two pending install-script warnings), `npm run build`, `npm test` (107 tests, 7 files), `npm test -- apps/api/src/reservation-kpis.test.ts` (6 tests), `npm run typecheck`, `npm run lint`, `git diff --check` all passed. Initial HTTP suite run in sandbox failed with `listen EPERM`; approved local socket access allowed a successful rerun. `E2E_CHROMIUM_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' npm run test:e2e` passed 6/6 in 28.6s. The two existing shadcn Fast Refresh lint warnings remain.
+
+**Dependencies:** T12.
+
+---
+
 ## 5. Minimal repository documentation
 
 Keep the required project context at the repository root so both reviewers and AI assistants find it immediately:
 
 ```text
 README.md       # How to install, run, test and evaluate the result
-AGENTS.md       # Stable instructions and constraints for Claude Code
+AGENTS.md       # Primary instructions and constraints for Codex
+CLAUDE.md       # Compatibility copy of the primary instructions
 TASKS.md        # Ordered work plan, status and session handoffs (this file)
 DECISIONS.md    # Required architecture decisions and AI workflow evidence
 ```

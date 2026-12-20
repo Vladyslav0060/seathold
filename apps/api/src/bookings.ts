@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import type { Booking, BookingsResponse, HoldStatus, Payment, PaymentResult, PendingBooking, ShowType } from '@seathold/contracts'
 import type { Clock } from './clock.js'
 import { writeTransaction } from './db/database.js'
-import type { HoldStatus } from './holds.js'
 
 export class CheckoutError extends Error {
   constructor(readonly code: 'HOLD_NOT_FOUND' | 'HOLD_EXPIRED' | 'HOLD_ALREADY_CONFIRMED' | 'HOLD_CANCELLED', message: string) {
@@ -10,21 +10,13 @@ export class CheckoutError extends Error {
   }
 }
 
-type Hold = {
+type HoldRow = {
   show_id: string
   status: HoldStatus
   expires_at: number
 }
 
-type Reservation = {
-  id: string
-  holdId: string
-  show: { id: string; name: string; type: string; city: string; startsAt: string }
-}
-
-type SeatPosition = { id: string; rowNumber: number; seatNumber: number }
-type Booking = Reservation & { status: 'confirmed'; bookedAt: string; seats: (SeatPosition & { qrPayload: string | null })[] }
-type PendingBooking = Reservation & { status: 'pending'; createdAt: string; expiresAt: string; seats: SeatPosition[] }
+type Reservation = Pick<Booking, 'id' | 'holdId' | 'show'>
 
 type BookingRow = {
   id: string
@@ -32,7 +24,7 @@ type BookingRow = {
   activity_at: number
   show_id: string
   name: string
-  type: string
+  type: ShowType
   city: string
   starts_at: number
   seat_id: string
@@ -95,15 +87,15 @@ export function createBookings(db: DatabaseSync, clock: Clock) {
   }
 
   return {
-    list(userId: string) {
+    list(userId: string): BookingsResponse {
       const now = clock.now().getTime()
       return { bookings: list(userId, now), serverNow: new Date(now).toISOString() }
     },
 
-    pay(holdId: string, userId: string, result: 'success' | 'failure') {
+    pay(holdId: string, userId: string, result: PaymentResult): Payment {
       return writeTransaction(db, () => {
         const hold = db.prepare('SELECT show_id, status, expires_at FROM holds WHERE id = ? AND user_id = ?')
-          .get(holdId, userId) as Hold | undefined
+          .get(holdId, userId) as HoldRow | undefined
         if (!hold) throw new CheckoutError('HOLD_NOT_FOUND', 'Hold not found')
 
         // A successful retry returns the committed booking even after the original hold expires.

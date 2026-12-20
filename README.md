@@ -43,7 +43,10 @@ The credentials above are intentionally public demo values.
 Passwords are stored as salted scrypt hashes (`scrypt:<hex salt>:<hex key>`, 64-byte key,
 Node default parameters). The seed creates one demo venue, 100 physical seats in rows
 1–10 and columns 1–10, 50 English-named shows in Polish cities, and 100 available seats
-per show. IDs and catalogue generation are stable; salts are random. Dates span days
+per show. The catalogue includes concert, theatre, sport and stand-up events. IDs and
+catalogue generation are stable; salts are random. Migration v5 converts the former cinema
+demo entries and their Movie Night names, retaining event IDs, dates, seat assignments,
+reservations, purchases and QR tokens. Dates span days
 1–30 after the first initialization's UTC calendar date at 19:00 UTC. Demo Hall is a
 shared synthetic layout for all cities. Seed dates and bookings persist across restarts.
 To start a separate demo without affecting the existing data, use a fresh database path
@@ -85,6 +88,18 @@ npm run typecheck
 npm run lint
 ```
 
+For reproducible browser regression tests, install Chromium once and run the E2E suite:
+
+```sh
+npx playwright install chromium
+npm run test:e2e
+```
+
+The E2E runner starts both dev servers with an isolated temporary database and removes
+it after the run. Default test ports are 43621 and 43622; override `E2E_API_PORT` and
+`E2E_WEB_PORT` if necessary. `E2E_CHROMIUM_PATH` optionally points to an installed
+Chromium-compatible browser.
+
 Vitest covers schema constraints and upgrades, persisted seed data, initialization idempotency,
 seed rollback, the fake clock, authentication, catalogue filtering, atomic holds, expiry,
 concurrent acquisitions using independent SQLite connections, checkout, booking ownership,
@@ -94,9 +109,10 @@ file-backed database for each case and 50 distinct authenticated buyers. They su
 competing HTTP requests across five API worker threads and assert exactly one `201` and 49
 `409 SEAT_UNAVAILABLE` responses, with one active hold in SQLite. They also verify seat
 availability and reacquisition at the exact fake-clock expiry boundary and all-or-nothing
-multi-seat acquisition. The focused suite passed five consecutive runs; the full suite
-passed 84 tests from a clean install. Build and typecheck passed. Lint passed with
-two existing Fast Refresh warnings in the shadcn Button and Badge components.
+multi-seat acquisition. The final clean-install verification passed 107 automated tests
+across seven files, all six dedicated KPI tests and six Playwright browser regressions.
+Build and typecheck passed. Lint passed with two existing Fast Refresh warnings in
+the shadcn Button and Badge components. See [TASKS.md](TASKS.md) for the actual commands.
 
 Build outputs live in each app's ignored `dist/` directory. After building, `npm start -w @seathold/api`
 runs the API; `npm run preview -w @seathold/web` previews the frontend build.
@@ -118,6 +134,7 @@ supplies production time and `FakeClock` advances deterministically in tests.
 Reservation, cancellation and payment writes acquire a
 `BEGIN IMMEDIATE` transaction before checking eligibility. Cancellation releases all held
 seats atomically; checkout commits the booking, seat ownership transfer and hold confirmation atomically.
+Shared transport types are declared in `@seathold/contracts` and imported by both applications.
 The frontend uses Tailwind CSS v4 and shadcn/ui (Radix, Nova, neutral light theme).
 See [DECISIONS.md](DECISIONS.md) for locking, expiration, late payment and AI review evidence.
 
@@ -127,25 +144,33 @@ See [DECISIONS.md](DECISIONS.md) for locking, expiration, late payment and AI re
 - The catalogue is seeded and registration, password reset, guest checkout, admin UI and
   ticket scanning and admission tracking are excluded. There is no session refresh or server-side logout.
 - Seat availability refreshes on demand and after relevant actions. Open tabs of the same
-  browser notify one another after cancellation and checkout. Server-pushed live updates and
+  browser notify one another after acquisition, cancellation and checkout. Server-pushed live updates and
   background cleanup are excluded. Expired holds can remain stored until a relevant write.
 - The SQLite file uses serialized writes and a bounded busy timeout. Multi-host deployment,
   production hardening and load testing beyond the required contention test are outside the MVP.
-- The browser stores bearer sessions and hold metadata in tab-scoped session storage.
-  Countdown displays use server timestamps and elapsed monotonic time. The server determines eligibility
-  and confirms when a cached hold is no longer active.
+- The browser stores bearer sessions in tab-scoped session storage and an optional selected
+  hold ID in the checkout URL. Countdown displays use server timestamps and elapsed monotonic time.
+  The server determines eligibility and returns the owner’s current hold state.
+
+## AI workflow
+
+Development used Codex with primary instructions in [AGENTS.md](AGENTS.md).
+[CLAUDE.md](CLAUDE.md) is provided for compatibility with the submission format. The
+observed AI mistakes, review process and three core architecture decisions are in [DECISIONS.md](DECISIONS.md).
 
 ## Frontend setup
 
 Sign in at `/login`, browse and filter `/shows`, choose seats and checkout at `/shows/:showId`,
 and view confirmed tickets and unexpired seat reservations at `/bookings`. Pending reservations
 show their remaining time and can be cancelled there after confirmation, immediately releasing
-all reserved seats. Each confirmed seat has a QR button that opens its ticket in a fullscreen
+all reserved seats. Use **Resume checkout** on a pending reservation to continue from
+its server-issued hold ID. A single active hold resumes automatically on the show page,
+and multiple active holds can be selected there. Each confirmed seat has a QR button that opens its ticket in a fullscreen
 dialog on mobile or a large centered dialog on wider screens. The QR encodes a persistent
 server-issued ticket token. Treat the displayed code as a bearer credential because anyone
-with a copy can present it. The browser retains the session and active hold metadata in tab-scoped session
-storage and checks cached holds against the server when returning to the seat screen or after
-receiving a hold-change notification. Sign out
+with a copy can present it. The browser retains the session in tab-scoped session storage. Checkout reconciles the
+selected URL hold ID against the current show and the owner’s active server reservations,
+including after reload, response loss or a new session. Sign out
 from the navigation bar to switch accounts. The server decides whether payment or cancellation can succeed.
 Shared UI components live in `apps/web/src/components/ui`. The `@/*` alias maps to
 `apps/web/src/*` in TypeScript and Vite. Add components through the shadcn CLI
@@ -175,7 +200,8 @@ Paths below are API paths; through Vite, prefix them with `/api`.
 Requests and responses use JSON. Errors have the shape
 `{"error":{"code":"INVALID_INPUT","message":"Invalid request input"}}`.
 Unknown/repeated query parameters and unknown body fields are rejected (`400`),
-as are invalid JSON, dates and filter values. Unexpected failures return `500`
+as are invalid JSON, malformed URL encoding, dates and filter values. Unsupported request
+encodings return `415`; bodies over the limit return `413`. Unexpected failures return `500`
 without database details.
 
 - `POST /auth/login` — body `{"email":"alice@example.com","password":"AliceDemo123!"}`.
@@ -187,12 +213,17 @@ without database details.
 - `GET /shows` — public; returns `{shows: [{id, name, type, city, startsAt}]}`,
   ordered by start time then ID, without pagination. An empty result is `{shows: []}`.
   Optional filters combine with AND: `search` (literal substring, ASCII case-insensitive
-  for the English catalogue; `%` and `_` are literal), `type` (`concert`, `theatre`, `cinema`),
+  for the English catalogue; `%` and `_` are literal), `type` (`concert`, `theatre`, `sport`, `stand-up`),
   `city` (exact, case-sensitive), `dateFrom` and `dateTo` (real `YYYY-MM-DD` dates).
   Dates include the whole UTC calendar day; either bound may be omitted, and the lower
   bound must not exceed the upper. Text filters are trimmed, non-empty and at most 200 characters.
 - `GET /shows/:showId/seats` — requires a bearer token. Returns
-  `{seats: [{id, rowNumber, seatNumber, state}]}` ordered by row and seat number.
+  `{show, seats: [{id, rowNumber, seatNumber, state}], activeHolds, serverNow, selectedHoldStatus}`.
+  Seats are ordered by row and seat number. Active holds belong to the authenticated user
+  for this show only and contain `{id, showId, seatIds, expiresAt}`. Optional query `holdId`
+  selects a hold whose status is `active`, `confirmed`, `cancelled`, `expired` or `null`
+  (absent, foreign or wrong-show hold). Expired active records project as expired at the cutoff.
+  Show, layout and hold state are read from a consistent database snapshot. Ticket payloads are omitted.
   States are `available`, `held_by_me`, `held_by_other` and `sold`.
   Expired holds appear available at and after their expiry timestamp.
   An unknown show returns `404 SHOW_NOT_FOUND`.

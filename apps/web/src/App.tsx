@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, Navigate, NavLink, Route, Routes, useParams } from 'react-router'
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Login } from '@/pages/login'
 import { Shows } from '@/pages/shows'
@@ -22,6 +22,9 @@ function SeatRoute({ api, userId }: { api: Api; userId: string }) {
 }
 
 function App() {
+  const location = useLocation()
+  const returnTo = location.state?.returnTo
+  const resumePath = typeof returnTo === 'string' && /^\/shows\/[^/?#]+(?:\?.*)?$/.test(returnTo) ? returnTo : '/shows'
   const [session, setSession] = useState(readSession)
   const token = session?.token
   const api = useMemo(() => createApi(token, () => {
@@ -59,9 +62,9 @@ function App() {
     <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
       <Routes key={token ?? 'anonymous'}>
         <Route path="/" element={<Navigate to={session ? '/shows' : '/login'} replace />} />
-        <Route path="/login" element={session ? <Navigate to="/shows" replace /> : <Login onLogin={setSession} />} />
+        <Route path="/login" element={session ? <Navigate to={resumePath} replace /> : <Login onLogin={setSession} />} />
         <Route path="/shows" element={session ? <Shows api={api} /> : <Navigate to="/login" replace />} />
-        <Route path="/shows/:showId" element={session ? <SeatRoute api={api} userId={session.user.id} /> : <Navigate to="/login" replace />} />
+        <Route path="/shows/:showId" element={session ? <SeatRoute api={api} userId={session.user.id} /> : <Navigate to="/login" state={{ returnTo: location.pathname + location.search }} replace />} />
         <Route path="/bookings" element={session ? <Bookings api={api} userId={session.user.id} /> : <Navigate to="/login" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

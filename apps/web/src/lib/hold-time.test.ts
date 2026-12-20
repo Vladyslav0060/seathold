@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { holdDeadline, remainingSeconds } from './hold-time'
+import { holdDeadline, remainingSeconds, timeoutDelay } from './hold-time'
 
 describe('server hold countdown', () => {
   it('uses the server clock even when the browser wall clock is far ahead or behind', () => {
@@ -14,6 +14,13 @@ describe('server hold countdown', () => {
       expect(remainingSeconds(deadline, 300_500)).toBe(0)
       expect(remainingSeconds(deadline, 301_000)).toBe(0)
     } finally { wallClock.mockRestore() }
+  })
+
+  it('caps timeout delays for long holds and keeps the remaining delay precise', () => {
+    expect(timeoutDelay(3_000_000_000, 0)).toBe(2_147_483_647)
+    expect(timeoutDelay(3_000_000_000, 2_147_483_647)).toBe(852_516_353)
+    expect(timeoutDelay(5000, 4999.5)).toBe(0.5)
+    expect(timeoutDelay(5000, 5001)).toBe(0)
   })
 
   it('re-anchors the countdown to the latest verification response', () => {
