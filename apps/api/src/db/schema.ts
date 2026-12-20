@@ -105,6 +105,8 @@ export function migrate(db: DatabaseSync): void {
     }
     db.prepare('INSERT INTO migrations (version) VALUES (4)').run()
   })
+
+  migrateShows(db)
 }
 
 function migrateHolds(db: DatabaseSync) {
@@ -135,6 +137,58 @@ function migrateHolds(db: DatabaseSync) {
         throw new Error('Hold migration violates foreign key constraints')
       }
       db.prepare('INSERT INTO migrations (version) VALUES (3)').run()
+    })
+  } finally {
+    if (foreignKeys) db.exec('PRAGMA foreign_keys = ON')
+  }
+}
+
+function migrateShows(db: DatabaseSync) {
+  // A table rebuild changes the catalogue constraint while preserving its references.
+  if (db.prepare('SELECT version FROM migrations WHERE version = 5').get()) return
+  const foreignKeys = db.prepare('PRAGMA foreign_keys').get()?.foreign_keys === 1
+  db.exec('PRAGMA foreign_keys = OFF')
+  try {
+    writeTransaction(db, () => {
+      if (db.prepare('SELECT version FROM migrations WHERE version = 5').get()) return
+      // Alternate the legacy cinema events by stable ID and update the demo names.
+      db.exec(`
+        CREATE TABLE shows_v5 (
+          id TEXT PRIMARY KEY NOT NULL,
+          venue_id TEXT NOT NULL REFERENCES venues(id),
+          name TEXT NOT NULL,
+          type TEXT NOT NULL CHECK (type IN ('concert', 'theatre', 'sport', 'stand-up')),
+          city TEXT NOT NULL,
+          starts_at INTEGER NOT NULL,
+          UNIQUE (id, venue_id)
+        ) STRICT;
+        WITH reclassified AS (
+          SELECT rowid AS original_rowid, id, venue_id, name, type, city, starts_at,
+            CASE
+              WHEN type <> 'cinema' THEN type
+              WHEN ROW_NUMBER() OVER (PARTITION BY type ORDER BY id) % 2 = 1 THEN 'sport'
+              ELSE 'stand-up'
+            END AS new_type
+          FROM shows
+        )
+        INSERT INTO shows_v5 (id, venue_id, name, type, city, starts_at)
+        SELECT id, venue_id,
+          CASE
+            WHEN type = 'cinema' AND name GLOB 'Movie Night *' AND new_type = 'sport'
+              THEN 'Sports Match' || substr(name, length('Movie Night') + 1)
+            WHEN type = 'cinema' AND name GLOB 'Movie Night *'
+              THEN 'Comedy Night' || substr(name, length('Movie Night') + 1)
+            ELSE name
+          END,
+          new_type, city, starts_at
+        FROM reclassified ORDER BY original_rowid;
+        DROP TABLE shows;
+        ALTER TABLE shows_v5 RENAME TO shows;
+      `)
+      if (db.prepare('PRAGMA foreign_key_check').all().length) {
+        throw new Error('Show migration violates foreign key constraints')
+      }
+      db.prepare('INSERT INTO migrations (version) VALUES (5)').run()
     })
   } finally {
     if (foreignKeys) db.exec('PRAGMA foreign_keys = ON')

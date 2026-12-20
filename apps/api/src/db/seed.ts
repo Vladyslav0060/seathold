@@ -26,8 +26,14 @@ export function seed(db: DatabaseSync, clock: Clock): void {
 
     const now = clock.now()
     const day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-    const types = ['concert', 'theatre', 'cinema'] as const
-    const names = ['Evening Concert', 'Stage Stories', 'Movie Night']
+    const catalogue = [
+      { type: 'concert', name: 'Evening Concert' },
+      { type: 'theatre', name: 'Stage Stories' },
+      { type: 'sport', name: 'Sports Match' },
+      { type: 'concert', name: 'Evening Concert' },
+      { type: 'theatre', name: 'Stage Stories' },
+      { type: 'stand-up', name: 'Comedy Night' },
+    ] as const
     const cities = ['Warsaw', 'Krakow', 'Gdansk', 'Wroclaw', 'Poznan']
     const show = db.prepare('INSERT INTO shows (id, venue_id, name, type, city, starts_at) VALUES (?, ?, ?, ?, ?, ?)')
     const layout = db.prepare('INSERT INTO show_seats (show_id, seat_id, venue_id) SELECT ?, id, venue_id FROM seats WHERE venue_id = ? ORDER BY row_number, seat_number')
@@ -35,7 +41,8 @@ export function seed(db: DatabaseSync, clock: Clock): void {
       const id = `show-${String(index + 1).padStart(2, '0')}`
       // Days 1..30 after the initial UTC date, at 19:00 UTC.
       const startsAt = day + (1 + index % 30) * 86_400_000 + 19 * 3_600_000
-      show.run(id, 'venue-1', `${names[index % 3]} ${index + 1}`, types[index % 3], cities[index % 5], startsAt)
+      const event = catalogue[index % catalogue.length]
+      show.run(id, 'venue-1', `${event.name} ${index + 1}`, event.type, cities[index % 5], startsAt)
       layout.run(id, 'venue-1')
     }
     db.prepare("INSERT INTO seed_runs (id) VALUES ('demo-v1')").run()
