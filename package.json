@@ -13,8 +13,8 @@
   ],
   "scripts": {
     "db:init": "npm run db:init -w @seathold/api",
-    "dev": "turbo run dev",
-    "build": "npm run build --workspaces --if-present",
+    "dev": "node init && turbo run dev",
+    "build": "node init && npm run build --workspaces --if-present",
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint -w @seathold/web",
@@ -22,6 +22,8 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
+    "dotenv": "^8.2.0",
+    "node-fetch": "^3.3.2",
     "turbo": "^2.11.17",
     "vitest": "^5.1.2"
   }

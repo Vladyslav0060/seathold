@@ -72,7 +72,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
 | T11 | DONE | P1 | Pending bookings and hold cancellation | 2–3 hours | T04, T05, T06, T07 |
 | T12 | DONE | P1 | QR codes for confirmed tickets | 2–3 hours | T05, T10, T11 |
-| T13 | IN_PROGRESS | P0 | Final audit corrections and submission readiness | 2–4 hours | T12 |
+| T13 | DONE | P0 | Final audit corrections and submission readiness | 2–4 hours | T12 |
 
 The official brief is timeboxed to 2–4 hours. The estimates above are safe task ceilings for
 incremental work, not a promise to spend the sum of all timeboxes. With AI assistance, implement
@@ -562,11 +562,12 @@ Resolve the final audit findings and verify the candidate brief deliverables, in
 
 **Handoff**
 
-- Status: IN_PROGRESS (implementation and verification complete; PR publication pending)
+- Status: DONE
 - Base: `9735126`; AI workflow correction cherry-picked as `0956e12`. Implementation commits: `2c6ad13`, `0cfef5f`, `2cd49ec`.
 - Completed: v5 catalogue migration and four required show types, shared transport contracts, HTTP validation, show/owner-scoped seat snapshot, server-backed checkout recovery including copied links and multiple holds, isolated countdowns, six checked-in browser regression scenarios, audit documentation and CLAUDE.md compatibility copy.
 - Independent review: fixed stale payment feedback when navigating between holds, stale success banner masking an acquisition conflict, and loss of checkout destination through login. All three are covered by browser regression tests.
-- Remaining: publish the branch and open a PR targeting main.
+- PR: [#12 — T13 final audit corrections and submission readiness](https://github.com/Vladyslav0060/seathold/pull/12), targeting `main`.
+- Remaining: none for T13.
 - Verification: `npm ci` (463 packages; two pending install-script warnings), `npm run build`, `npm test` (107 tests, 7 files), `npm test -- apps/api/src/reservation-kpis.test.ts` (6 tests), `npm run typecheck`, `npm run lint`, `git diff --check` all passed. Initial HTTP suite run in sandbox failed with `listen EPERM`; approved local socket access allowed a successful rerun. `E2E_CHROMIUM_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' npm run test:e2e` passed 6/6 in 28.6s. The two existing shadcn Fast Refresh lint warnings remain.
 
 **Dependencies:** T12.
