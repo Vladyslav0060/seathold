@@ -71,7 +71,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T08 | DONE | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
 | T11 | DONE | P1 | Pending bookings and hold cancellation | 2–3 hours | T04, T05, T06, T07 |
-| T12 | IN_PROGRESS | P1 | QR codes for confirmed tickets | 2–3 hours | T05, T10, T11 |
+| T12 | DONE | P1 | QR codes for confirmed tickets | 2–3 hours | T05, T10, T11 |
 
 The official brief is timeboxed to 2–4 hours. The estimates above are safe task ceilings for
 incremental work, not a promise to spend the sum of all timeboxes. With AI assistance, implement
@@ -532,10 +532,10 @@ Allow authenticated users to reveal a unique QR code for every confirmed ticket 
 
 **Handoff**
 
-- Status: IN_PROGRESS
-- Last verified commit: `9d8f00c` (T11 merge).
+- Status: DONE
+- Last verified commit: `9d02f4f` (implementation; final status recorded in the following documentation commit). [PR #10](https://github.com/Vladyslav0060/seathold/pull/10) opened against `main`.
 - Completed: migration v4 with backfill and unique ticket tokens, transaction-scoped issuance, owner-scoped QR payloads, responsive per-seat ticket Dialog and Tooltip, and documentation.
-- Remaining: commit and PR publication.
+- Remaining: none for T12.
 - Verification: `npm ci` succeeded (0 vulnerabilities); `npm run build`, `npm run typecheck`, `npm run lint`, `git diff --check` and `npm test` (87 tests, 7 files) passed. Tests cover token uniqueness and persistence, v4 backfill and rollback/retry, concurrent migrations, concurrent successful payments, cancellation/payment contention, owner isolation, and failed/expired checkout. With `PORT=3483 WEB_PORT=5483 DATABASE_PATH=/private/tmp/seathold-t12-check-20261220-b.sqlite HOLD_DURATION_SECONDS=120 npm run dev`, Playwright checked single- and three-seat bookings, QR absence for pending/cancelled reservations, failed payment, owner isolation, tooltip, keyboard focus restoration, Esc, overlay and Close dismissal, loading/error/retry, missing/malformed payloads and logout. An independent jsQR decoder read the rendered QR screenshots at 320×568, 390×844, 768×1024 and 1440×900, matching the API payloads; all purchased tickets were distinct and stable after reload. No browser page errors or warnings. Test servers stopped.
 - Known issue: lint exits successfully with two pre-existing shadcn Button and Badge warnings. QR readability was verified with a software decoder using browser screenshots; a physical scanner was not used.
 
