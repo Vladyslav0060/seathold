@@ -13,3 +13,6 @@ coverage/
 *.sqlite-*
 *.db
 *.db-*
+/HANDOFF.MD
+/test-results/
+/playwright-report/
