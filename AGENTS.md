@@ -7,6 +7,11 @@ Read `DECISIONS.md` when changing database locking, expiration, checkout or AI w
 Work on one task at a time; update its status and handoff with verified results before ending a session.
 Mark a task DONE only when every Definition of Done item is satisfied.
 
+## AI workflow
+
+- A deviation from the original plan occurred because `AGENTS.md` was created before all final decisions had been made. This was overlooked while planning continued in chat. The discrepancy was identified during task planning, and `AGENTS.md` was promptly updated and checked against the current plan.
+- When planning decisions in chat affect project rules, update `AGENTS.md` and verify it against the current plan before implementation.
+
 ## Git workflow
 
 - Before starting each task from `TASKS.md`, create a separate branch from up-to-date `main` named `feature/T<number>-<short-slug>` (for example, `feature/T02-sqlite-setup`). Commit task changes only on that branch; direct commits to `main` are prohibited.
