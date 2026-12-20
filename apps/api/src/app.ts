@@ -78,10 +78,16 @@ export function createApp({ db, clock, holdDurationSeconds }: {
     const { result } = paymentInput.parse(request.body)
     response.json(bookings.pay(holdId, response.locals.user.id, result))
   })
+  app.post('/holds/:holdId/cancel', requireAuth, (request, response) => {
+    emptyQuery.parse(request.query)
+    if (request.body !== undefined) emptyQuery.parse(request.body)
+    const holdId = identifier.parse(request.params.holdId)
+    response.json(holds.cancel(holdId, response.locals.user.id))
+  })
   app.get('/me/bookings', requireAuth, (request, response) => {
     emptyQuery.parse(request.query)
     if (request.body !== undefined) emptyQuery.parse(request.body)
-    response.json({ bookings: bookings.list(response.locals.user.id) })
+    response.json(bookings.list(response.locals.user.id))
   })
   app.use((_request, response) => {
     response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } })
@@ -92,7 +98,7 @@ export function createApp({ db, clock, holdDurationSeconds }: {
     } else if (error?.type === 'entity.too.large') {
       response.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body too large' } })
     } else if (error instanceof HoldError) {
-      response.status(error.code === 'SHOW_NOT_FOUND' ? 404 : 409)
+      response.status(['SHOW_NOT_FOUND', 'HOLD_NOT_FOUND'].includes(error.code) ? 404 : 409)
         .json({ error: { code: error.code, message: error.message } })
     } else if (error instanceof CheckoutError) {
       response.status(error.code === 'HOLD_NOT_FOUND' ? 404 : 409)

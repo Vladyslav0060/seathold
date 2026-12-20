@@ -49,7 +49,8 @@ Acquire the SQLite write lock before validation and mutation; process target sea
 
 ```text
 AVAILABLE -> HELD -> CONFIRMED/SOLD
-                \-> EXPIRED -> AVAILABLE
+                |-> EXPIRED -> AVAILABLE
+                \-> CANCELLED -> AVAILABLE
 ```
 
 `HELD -> CONFIRMED` is allowed only when the authenticated user owns the hold and
@@ -69,6 +70,7 @@ AVAILABLE -> HELD -> CONFIRMED/SOLD
 | T07 | DONE | P0 | Required concurrency and expiry tests | 1–1.5 hours | T04, T05 |
 | T08 | TODO | P0 | Documentation, review and submission hardening | 1–1.5 hours | T01–T07 |
 | T09 | DONE | P0 | Unified development startup with Turborepo | 0.5 hour | T02 |
+| T11 | IN_PROGRESS | P1 | Pending bookings and hold cancellation | 2–3 hours | T04, T05, T06, T07 |
 
 The official brief is timeboxed to 2–4 hours. The estimates above are safe task ceilings for
 incremental work, not a promise to spend the sum of all timeboxes. With AI assistance, implement
@@ -448,6 +450,47 @@ Run the frontend, API and SQLite initialization with `npm run dev` after install
 - Known issue: preflight detects conflicts at check time; another process can claim a port before a server binds. Live socket checks required permission outside the sandbox. The existing API shell is unchanged.
 
 **Dependencies:** T02.
+
+---
+
+### T11 — Pending bookings and hold cancellation
+
+**Goal**
+
+Allow authenticated users to view and cancel their active seat holds directly from My Bookings.
+
+**Implementation notes**
+
+- Extend `GET /me/bookings` with active, unexpired holds, expiration timestamps and server time. Read confirmed bookings and pending holds in one SQL snapshot.
+- Add a `cancelled` hold status through a backward-compatible SQLite migration.
+- Implement authenticated, atomic and idempotent hold cancellation; release every seat of the hold in the same transaction.
+- Reject checkout of cancelled holds and preserve successful checkout retries.
+- Display active reservations first, with a pending badge, countdown and confirmation dialog for cancellation; refresh at expiry and after cancellation.
+- Reconcile cached holds on return to the seat screen and handle cancellation from another tab.
+- Document the API contracts and lifecycle decisions.
+
+**Definition of Done**
+
+- My Bookings displays active holds and confirmed bookings belonging to the authenticated user.
+- Pending reservations display their remaining lifetime.
+- Cancellation requires confirmation and releases all reserved seats atomically.
+- Cancelled and expired holds disappear from the active bookings list.
+- Repeated cancellation, concurrent checkout and ownership checks are covered by tests.
+- Existing databases migrate without data loss.
+- The checkout page handles cancelled holds correctly.
+- Build, test, typecheck and lint pass.
+- README, DECISIONS.md and TASKS.md are updated.
+
+**Handoff**
+
+- Status: IN_PROGRESS
+- Last verified commit: `05fd1f6` (base on origin/main).
+- Completed: task scope approved and isolated worktree created.
+- Remaining: implementation and verification.
+- Verification: pending.
+- Known issue: none.
+
+**Dependencies:** T04, T05, T06, T07.
 
 ---
 

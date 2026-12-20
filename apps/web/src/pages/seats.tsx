@@ -6,8 +6,9 @@ import { Badge } from '@/components/ui/badge'
 import { ErrorNotice, LoadingCards } from '@/components/page-feedback'
 import { useRemote } from '@/hooks/use-remote'
 import { ApiError, errorMessage, type Api, type Hold, type Seat, type SeatState } from '@/lib/api'
-import { formatDate, seatLabel } from '@/lib/format'
+import { formatCountdown, formatDate, seatLabel } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { clearStoredHold, holdStorageKey, readHold } from '@/lib/hold-storage'
 
 const states: Record<SeatState, { label: string; style: string; symbol: string }> = {
   available: { label: 'Available', style: 'border-emerald-500 bg-emerald-50 text-emerald-900 hover:bg-emerald-100', symbol: 'A' },
@@ -16,19 +17,8 @@ const states: Record<SeatState, { label: string; style: string; symbol: string }
   sold: { label: 'Sold', style: 'border-slate-400 bg-slate-200 text-slate-700', symbol: '×' },
 }
 
-function readHold(key: string): Hold | null {
-  try {
-    const hold = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Hold | null
-    return hold && typeof hold.id === 'string' && Array.isArray(hold.seatIds) && Number.isFinite(Date.parse(hold.expiresAt)) ? hold : null
-  } catch { return null }
-}
-
 function remainingSeconds(hold: Hold | null, now: number) {
   return hold ? Math.max(0, Math.ceil((Date.parse(hold.expiresAt) - now) / 1000)) : 0
-}
-
-function timer(seconds: number) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
 function SeatGrid({ seats, selected, disabled, toggle }: {
@@ -63,7 +53,7 @@ function SeatGrid({ seats, selected, disabled, toggle }: {
 }
 
 export function Seats({ api, showId, userId }: { api: Api; showId: string; userId: string }) {
-  const storageKey = `seathold.hold.${userId}.${showId}`
+  const storageKey = holdStorageKey(userId, showId)
   const [hold, setHold] = useState(() => readHold(storageKey))
   const [selected, setSelected] = useState<string[]>([])
   const [now, setNow] = useState(Date.now)
@@ -71,11 +61,25 @@ export function Seats({ api, showId, userId }: { api: Api; showId: string; userI
   const [failure, setFailure] = useState('')
   const [success, setSuccess] = useState('')
   const load = useCallback(async (signal: AbortSignal) => {
+    const cached = readHold(storageKey)
+    let activeHold = false
+    if (cached) {
+      const reservations = await api.bookings(signal)
+      activeHold = reservations.bookings.some(item => item.status === 'pending' && item.holdId === cached.id)
+      if (!signal.aborted && !activeHold && readHold(storageKey)?.id === cached.id) {
+        clearStoredHold(userId, showId, cached.id)
+        setHold(current => current?.id === cached.id ? null : current)
+        setSelected([])
+        setFailure('This hold is no longer active. Check My Bookings or select new seats.')
+      }
+    }
     const [layout, catalogue] = await Promise.all([api.seats(showId, signal), api.shows(undefined, signal)])
-    return { seats: layout.seats, show: catalogue.shows.find(show => show.id === showId) }
-  }, [api, showId])
+    return { seats: layout.seats, show: catalogue.shows.find(show => show.id === showId),
+      checkedHoldId: cached?.id, activeHold }
+  }, [api, showId, storageKey, userId])
   const { data, error, loading, reload } = useRemote(load)
   const seconds = remainingSeconds(hold, now)
+  const verifiedHold = !!hold && data?.checkedHoldId === hold.id && data.activeHold
   const availableSelection = selected.filter(id => data?.seats.some(seat => seat.id === id && seat.state === 'available'))
 
   const saveHold = useCallback((value: Hold | null) => {
@@ -84,6 +88,14 @@ export function Seats({ api, showId, userId }: { api: Api; showId: string; userI
     setHold(value)
     setNow(Date.now())
   }, [storageKey])
+
+  useEffect(() => {
+    function refreshOnFocus() {
+      if (!pending) reload()
+    }
+    window.addEventListener('focus', refreshOnFocus)
+    return () => window.removeEventListener('focus', refreshOnFocus)
+  }, [pending, reload])
 
   useEffect(() => {
     if (!hold) return
@@ -126,7 +138,7 @@ export function Seats({ api, showId, userId }: { api: Api; showId: string; userI
   }
 
   async function pay(result: 'success' | 'failure') {
-    if (!hold || pending || remainingSeconds(hold, Date.now()) === 0) return
+    if (!hold || !verifiedHold || pending || remainingSeconds(hold, Date.now()) === 0) return
     setPending(true)
     setFailure('')
     try {
@@ -137,7 +149,7 @@ export function Seats({ api, showId, userId }: { api: Api; showId: string; userI
         reload()
       } else setFailure('Payment failed. Your hold is still active; you can try again before it expires.')
     } catch (error) {
-      if (error instanceof ApiError && ['HOLD_EXPIRED', 'HOLD_NOT_FOUND', 'HOLD_ALREADY_CONFIRMED'].includes(error.code)) {
+      if (error instanceof ApiError && ['HOLD_EXPIRED', 'HOLD_NOT_FOUND', 'HOLD_ALREADY_CONFIRMED', 'HOLD_CANCELLED'].includes(error.code)) {
         saveHold(null)
         reload()
         setFailure(error.code === 'HOLD_EXPIRED' ? 'Your hold has expired. Select available seats to try again.' : 'This hold is no longer active. Check My Bookings or select new seats.')
@@ -173,9 +185,9 @@ export function Seats({ api, showId, userId }: { api: Api; showId: string; userI
           })}</ul> : <p className="text-sm text-muted-foreground">Select one or more available seats.</p>}
           {hold ? <>
             <div className="rounded-lg bg-muted p-4"><p className="text-sm text-muted-foreground">Time remaining</p>
-              <p role="timer" aria-label="Hold time remaining" className="mt-1 text-3xl font-semibold tabular-nums">{timer(seconds)}</p></div>
-            <Button disabled={pending || seconds === 0} onClick={() => pay('success')}>Simulate successful payment</Button>
-            <Button variant="outline" disabled={pending || seconds === 0} onClick={() => pay('failure')}>Simulate failed payment</Button>
+              <p role="timer" aria-label="Hold time remaining" className="mt-1 text-3xl font-semibold tabular-nums">{formatCountdown(seconds)}</p></div>
+            <Button disabled={pending || !verifiedHold || seconds === 0} onClick={() => pay('success')}>Simulate successful payment</Button>
+            <Button variant="outline" disabled={pending || !verifiedHold || seconds === 0} onClick={() => pay('failure')}>Simulate failed payment</Button>
           </> : <Button disabled={pending || loading || !availableSelection.length} onClick={acquire}>
             {pending ? 'Reserving…' : availableSelection.length ? `Hold ${availableSelection.length} ${availableSelection.length === 1 ? 'seat' : 'seats'}` : 'Hold seats'}
           </Button>}

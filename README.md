@@ -79,9 +79,11 @@ Reservation writes use explicit SQL and short SQLite write transactions.
 ## Frontend setup
 
 Sign in at `/login`, browse and filter `/shows`, choose seats and checkout at `/shows/:showId`,
-and view your confirmed tickets at `/bookings`. The browser retains the session and active hold
-metadata in tab-scoped session storage. Sign out from the navigation bar to switch accounts.
-The countdown displays the server's hold expiry; the server decides whether payment can succeed.
+and view confirmed tickets and unexpired seat reservations at `/bookings`. Pending reservations
+show their remaining time and can be cancelled there after confirmation, immediately releasing
+all reserved seats. The browser retains the session and active hold metadata in tab-scoped session
+storage and checks cached holds against the server when returning to the seat screen. Sign out
+from the navigation bar to switch accounts. The server decides whether payment or cancellation can succeed.
 Shared UI components live in `apps/web/src/components/ui`. The `@/*` alias maps to
 `apps/web/src/*` in TypeScript and Vite. Add components through the shadcn CLI
 from the repository root, for example:
@@ -150,13 +152,23 @@ without database details.
   the original booking even after the initial expiry; a failure on a confirmed hold
   returns `409 HOLD_ALREADY_CONFIRMED`. Expired holds return `409 HOLD_EXPIRED` at
   and after expiry. Missing and other users' holds both return `404 HOLD_NOT_FOUND`.
+  Cancelled holds return `409 HOLD_CANCELLED` for both payment results.
   In a real payment integration, a late payment would need to be voided or refunded.
-- `GET /me/bookings` — requires a bearer token. Returns `{bookings: [...]}` for the
-  authenticated owner, newest first (ID breaks ties). Each booking has
-  `{id, holdId, status: "confirmed", bookedAt, show: {id, name, type, city, startsAt},
-  seats: [{id, rowNumber, seatNumber}]}`. Seats are ordered by row and seat number.
-  An empty result is `{bookings: []}`. Both checkout endpoints reject supplied identity
-  fields and return `401 UNAUTHORIZED` for missing or invalid authentication.
+- `POST /holds/:holdId/cancel` — requires a bearer token and accepts an empty body or `{}`.
+  Returns `200` with `{holdId, status: "cancelled"}` for an owned, active, unexpired hold.
+  Marks the hold cancelled and releases all its seats in one write transaction. Repeating
+  cancellation returns the same response, even after the initial expiry. Expired and confirmed
+  holds return `409 HOLD_EXPIRED` and `409 HOLD_ALREADY_CONFIRMED` respectively. Missing and
+  foreign holds return `404 HOLD_NOT_FOUND`.
+- `GET /me/bookings` — requires a bearer token. Returns `{bookings: [...], serverNow}` for
+  the authenticated owner, ordered by booking or hold creation time (newest first; ID breaks ties).
+  Confirmed entries contain `{id, holdId, status: "confirmed", bookedAt, show, seats}`;
+  pending entries contain `{id, holdId, status: "pending", createdAt, expiresAt, show, seats}`
+  with `id` equal to `holdId`. Show includes `{id, name, type, city, startsAt}` and seats include
+  `{id, rowNumber, seatNumber}`, ordered by row and seat number. Only active holds with
+  `expiresAt > serverNow` appear. The `bookings` array is empty if the owner has neither confirmed
+  bookings nor active holds. The API rejects supplied identity fields and returns `401 UNAUTHORIZED`
+  for missing or invalid authentication.
 
 All response timestamps are ISO 8601 UTC strings. Sessions last 24 hours and persist across
 API restarts. Only SHA-256 token hashes are stored; bearer tokens are returned only at login.

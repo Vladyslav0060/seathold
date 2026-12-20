@@ -36,6 +36,8 @@ Record a real AI mistake here when observed: original behavior, how review or a 
 - T10 observed mistake: the first shadcn CLI invocation used the generated style name (`radix-nova`) as the preset name. The CLI rejected it. Fix: use `--base radix --preset nova`; initialization succeeded and generated the intended neutral Radix Nova configuration. Build and browser verification passed.
 - T06 observed mistake: the initial seat grid used a 340px minimum width, causing the tenth column to be partially hidden at a 390px mobile viewport. Browser screenshot inspection exposed the issue. Fix: reduce the minimum grid width to 288px and keep horizontal scrolling available for narrower viewports. A repeated browser flow and screenshot confirmed all ten columns fit at 390px without document overflow.
 
+- T11 observed mistake: the first cached-hold reconciliation updated React state synchronously inside an effect, triggering a `react(set-state-in-effect)` lint warning. Fix: reconcile against the asynchronous bookings response within the seat-page load, guard aborted requests and only clear the matching stored hold. Lint then reported only the two pre-existing shadcn warnings.
+
 ## Workspace handoff
 
 T01 uses npm workspaces `apps/api` and `apps/web`. The original empty `backend/` and `frontend/` directories are unused.
@@ -59,3 +61,11 @@ T01 uses npm workspaces `apps/api` and `apps/web`. The original empty `backend/`
 
 - Chosen: Turbo runs a port preflight and the existing SQLite migration/seed command before both persistent development tasks. These tasks are uncached because they depend on local state. The API and frontend ports default to 3000 and 5173 and can be overridden explicitly.
 - Observed AI mistake: the initial preflight used wildcard network listeners only. Integration testing on macOS showed that an existing IPv4 loopback listener was missed and the dev servers started. The corrected preflight checks IPv4 and IPv6 loopback and wildcard addresses. Regression tests and live occupied-port checks passed for both address families. Port availability is checked before initialization; it can change before the servers bind.
+
+
+## T11 — pending reservations and explicit cancellation
+
+- Chosen: keep temporary reservations in `holds` and purchases in `bookings`. Extend the owner-scoped bookings read with active, unexpired holds using one SQL statement and a single server-clock sample. A pending entry is a projection of an active hold. Cancelled and expired holds remain recorded for lifecycle checks and are omitted from this read.
+- Chosen: retain the original expiry when explicitly cancelling and record a distinct `cancelled` status. Cancellation validates ownership and eligibility under `BEGIN IMMEDIATE`, releases all owned seats and changes status in one transaction. Repeated cancellation of the same owned hold returns its original terminal result; expired and confirmed holds return stable conflicts. Checkout rejects cancelled holds while preserving confirmed retries.
+- Trade-off: adding a value to the SQLite status constraint requires a v3 table rebuild. The migration temporarily disables foreign-key enforcement on its connection, checks all references inside the transaction before committing and restores enforcement afterward. Existing bookings and seat references are preserved.
+- The client uses server time plus elapsed monotonic time for the reservation countdown and reloads at expiry. It clears matching cached holds after cancellation and revalidates cached holds on return to the seat screen. SQLite remains the source of truth for cancellation, expiration and payment races.

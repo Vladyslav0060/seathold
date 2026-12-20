@@ -9,6 +9,9 @@ export type Hold = { id: string; showId: string; seatIds: string[]; expiresAt: s
 export type Booking = {
   id: string; holdId: string; status: 'confirmed'; bookedAt: string; show: Show; seats: SeatPosition[]
 }
+export type PendingBooking = {
+  id: string; holdId: string; status: 'pending'; createdAt: string; expiresAt: string; show: Show; seats: SeatPosition[]
+}
 export type Payment = { result: 'failure' } | { result: 'success'; booking: Booking }
 
 export class ApiError extends Error {
@@ -60,7 +63,8 @@ export function createApi(token?: string, onUnauthorized?: () => void) {
     acquire: (showId: string, seatIds: string[]) => post<Hold>('/holds', { showId, seatIds }),
     pay: (holdId: string, result: 'success' | 'failure') =>
       post<Payment>(`/holds/${encodeURIComponent(holdId)}/pay`, { result }),
-    bookings: (signal?: AbortSignal) => request<{ bookings: Booking[] }>('/me/bookings', { signal }),
+    cancelHold: (holdId: string) => post<{ holdId: string; status: 'cancelled' }>(`/holds/${encodeURIComponent(holdId)}/cancel`, {}),
+    bookings: (signal?: AbortSignal) => request<{ bookings: (Booking | PendingBooking)[]; serverNow: string }>('/me/bookings', { signal }),
   }
 }
 

@@ -67,52 +67,56 @@ const layout = (token: string) =>
 const holds = () => db.prepare('SELECT id, user_id, status, expires_at FROM holds ORDER BY created_at, id').all()
 const seats = () => db.prepare('SELECT seat_id, hold_id, booking_id FROM show_seats ORDER BY seat_id').all()
 
+async function startContendingServers(workerCount: number, workers: Worker[]) {
+  const barrier = new Int32Array(new SharedArrayBuffer(8))
+  // Separate event loops and database connections exercise SQLite write contention.
+  // The first HTTP request on each server waits until every server has a contender.
+  return Promise.all(Array.from({ length: workerCount }, () => {
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads')
+      const { createServer } = require('node:http')
+      async function start() {
+        const { tsImport } = await import('tsx/esm/api')
+        const { openDatabase } = await tsImport(workerData.database, workerData.database)
+        const { createApp } = await tsImport(workerData.app, workerData.app)
+        const db = openDatabase(workerData.path)
+        const app = createApp({ db, clock: { now: () => new Date(workerData.now) } })
+        let firstRequest = true
+        const server = createServer((request, response) => {
+          if (firstRequest) {
+            firstRequest = false
+            if (Atomics.add(workerData.barrier, 0, 1) + 1 === workerData.workerCount) {
+              Atomics.store(workerData.barrier, 1, 1)
+              Atomics.notify(workerData.barrier, 1)
+            } else {
+              Atomics.wait(workerData.barrier, 1, 0)
+            }
+          }
+          app(request, response)
+        })
+        server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port))
+      }
+      start()
+    `, {
+      eval: true,
+      execArgv: [],
+      workerData: {
+        database: new URL('./db/database.ts', import.meta.url).href,
+        app: new URL('./app.ts', import.meta.url).href,
+        path, now: initialTime, barrier, workerCount,
+      },
+    })
+    workers.push(worker)
+    return once(worker, 'message').then(([port]) => port as number)
+  }))
+}
+
 describe('required reservation KPIs', () => {
   it('allows exactly one of 50 competing buyers to hold the same seat', async () => {
     const workerCount = 5
-    const barrier = new Int32Array(new SharedArrayBuffer(8))
     const workers: Worker[] = []
     try {
-      // Separate event loops and database connections exercise SQLite write contention.
-      // The first HTTP request on each server waits until every server has a contender.
-      const ports = await Promise.all(Array.from({ length: workerCount }, () => {
-        const worker = new Worker(`
-          const { parentPort, workerData } = require('node:worker_threads')
-          const { createServer } = require('node:http')
-          async function start() {
-            const { tsImport } = await import('tsx/esm/api')
-            const { openDatabase } = await tsImport(workerData.database, workerData.database)
-            const { createApp } = await tsImport(workerData.app, workerData.app)
-            const db = openDatabase(workerData.path)
-            const app = createApp({ db, clock: { now: () => new Date(workerData.now) } })
-            let firstRequest = true
-            const server = createServer((request, response) => {
-              if (firstRequest) {
-                firstRequest = false
-                if (Atomics.add(workerData.barrier, 0, 1) + 1 === workerData.workerCount) {
-                  Atomics.store(workerData.barrier, 1, 1)
-                  Atomics.notify(workerData.barrier, 1)
-                } else {
-                  Atomics.wait(workerData.barrier, 1, 0)
-                }
-              }
-              app(request, response)
-            })
-            server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port))
-          }
-          start()
-        `, {
-          eval: true,
-          execArgv: [],
-          workerData: {
-            database: new URL('./db/database.ts', import.meta.url).href,
-            app: new URL('./app.ts', import.meta.url).href,
-            path, now: initialTime, barrier, workerCount,
-          },
-        })
-        workers.push(worker)
-        return once(worker, 'message').then(([port]) => port as number)
-      }))
+      const ports = await startContendingServers(workerCount, workers)
 
       const results = await Promise.all(buyers.map(async (buyer, index) => {
         const response = await fetch(`http://127.0.0.1:${ports[index % workerCount]}/holds`, {
@@ -194,3 +198,44 @@ describe('required reservation KPIs', () => {
     expect(available.body.seats[0]).toMatchObject({ id: 'seat-1', state: 'available' })
   })
 })
+
+
+it('serializes cancellation and payment across independent SQLite connections', async () => {
+  const [buyer, nextBuyer] = buyers
+  const held = await acquire(buyer.token, ['seat-1', 'seat-2'])
+  expect(held.status).toBe(201)
+  const holdId = held.body.id as string
+  const workers: Worker[] = []
+  try {
+    const [cancelPort, payPort] = await startContendingServers(2, workers)
+    const headers = { Authorization: `Bearer ${buyer.token}`, 'Content-Type': 'application/json' }
+    const [cancelled, paid] = await Promise.all([
+      fetch(`http://127.0.0.1:${cancelPort}/holds/${holdId}/cancel`, {
+        method: 'POST', headers, body: '{}', signal: AbortSignal.timeout(15_000),
+      }),
+      fetch(`http://127.0.0.1:${payPort}/holds/${holdId}/pay`, {
+        method: 'POST', headers, body: JSON.stringify({ result: 'success' }), signal: AbortSignal.timeout(15_000),
+      }),
+    ])
+    expect([cancelled.status, paid.status].sort()).toEqual([200, 409])
+    const [cancelBody, payBody] = await Promise.all([cancelled.json(), paid.json()])
+    const bookingRows = db.prepare('SELECT * FROM bookings').all()
+    if (cancelled.status === 200) {
+      expect(cancelBody).toEqual({ holdId, status: 'cancelled' })
+      expect(payBody.error.code).toBe('HOLD_CANCELLED')
+      expect(holds()).toEqual([{ id: holdId, user_id: buyer.id, status: 'cancelled', expires_at: initialTime + 300_000 }])
+      expect(bookingRows).toEqual([])
+      expect(seats()).toEqual(['seat-1', 'seat-2'].map(seat_id => ({ seat_id, hold_id: null, booking_id: null })))
+      expect((await acquire(nextBuyer.token, ['seat-1', 'seat-2'])).status).toBe(201)
+    } else {
+      expect(cancelBody.error.code).toBe('HOLD_ALREADY_CONFIRMED')
+      expect(holds()).toEqual([{ id: holdId, user_id: buyer.id, status: 'confirmed', expires_at: initialTime + 300_000 }])
+      expect(bookingRows).toEqual([expect.objectContaining({ id: payBody.booking.id, hold_id: holdId, user_id: buyer.id })])
+      expect(seats()).toEqual(['seat-1', 'seat-2'].map(seat_id => ({ seat_id, hold_id: null, booking_id: payBody.booking.id })))
+      expect((await acquire(nextBuyer.token, ['seat-1', 'seat-2'])).status).toBe(409)
+    }
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally {
+    await Promise.all(workers.map(worker => worker.terminate()))
+  }
+}, 30_000)
