@@ -239,3 +239,44 @@ it('serializes cancellation and payment across independent SQLite connections', 
     await Promise.all(workers.map(worker => worker.terminate()))
   }
 }, 30_000)
+
+it('never releases another buyer’s replacement hold during concurrent cancellation and acquisition', async () => {
+  const [buyer, nextBuyer] = buyers
+  const held = await acquire(buyer.token, ['seat-1', 'seat-2'])
+  expect(held.status).toBe(201)
+  const originalId = held.body.id as string
+  const workers: Worker[] = []
+  try {
+    const [cancelPort, acquirePort] = await startContendingServers(2, workers)
+    const [cancelled, acquired] = await Promise.all([
+      fetch(`http://127.0.0.1:${cancelPort}/holds/${originalId}/cancel`, {
+        method: 'POST', headers: { Authorization: `Bearer ${buyer.token}` }, signal: AbortSignal.timeout(15_000),
+      }),
+      fetch(`http://127.0.0.1:${acquirePort}/holds`, {
+        method: 'POST', headers: { Authorization: `Bearer ${nextBuyer.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ showId, seatIds: ['seat-1', 'seat-2'] }), signal: AbortSignal.timeout(15_000),
+      }),
+    ])
+    expect(cancelled.status).toBe(200)
+    expect(await cancelled.json()).toEqual({ holdId: originalId, status: 'cancelled' })
+    let replacementId: string
+    if (acquired.status === 201) {
+      replacementId = (await acquired.json()).id
+    } else {
+      expect(acquired.status).toBe(409)
+      expect((await acquired.json()).error.code).toBe('SEAT_UNAVAILABLE')
+      const retry = await acquire(nextBuyer.token, ['seat-1', 'seat-2'])
+      expect(retry.status).toBe(201)
+      replacementId = retry.body.id
+    }
+    const repeated = await request(app).post(`/holds/${originalId}/cancel`).auth(buyer.token, { type: 'bearer' })
+    expect(repeated.status).toBe(200)
+    expect(repeated.body).toEqual({ holdId: originalId, status: 'cancelled' })
+    expect(seats()).toEqual(['seat-1', 'seat-2'].map(seat_id => ({ seat_id, hold_id: replacementId, booking_id: null })))
+    expect(holds()).toHaveLength(2)
+    expect(holds()).toContainEqual({ id: originalId, user_id: buyer.id, status: 'cancelled', expires_at: initialTime + 300_000 })
+    expect(holds()).toContainEqual({ id: replacementId, user_id: nextBuyer.id, status: 'active', expires_at: initialTime + 300_000 })
+    expect(db.prepare('SELECT * FROM bookings').all()).toEqual([])
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally { await Promise.all(workers.map(worker => worker.terminate())) }
+}, 30_000)

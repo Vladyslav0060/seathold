@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { scryptSync } from 'node:crypto'
+import { once } from 'node:events'
+import { Worker } from 'node:worker_threads'
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FakeClock } from '../clock.js'
@@ -153,6 +155,53 @@ describe('database initialization', () => {
     expect(() => db.prepare("UPDATE show_seats SET hold_id = 'missing' WHERE show_id = 'show-01' AND seat_id = 'seat-1-1'").run()).toThrow()
     expect(db.prepare("UPDATE holds SET status = 'cancelled' WHERE id = 'active-hold'").run().changes).toBe(1)
   })
+
+  it('serializes competing v3 migrations across independent connections', async () => {
+    restoreV2Holds()
+    db.exec(`
+      INSERT INTO holds VALUES ('held', 'user-alice', 'show-01', 'active', 100, 200);
+      UPDATE show_seats SET hold_id = 'held' WHERE show_id = 'show-01' AND seat_id = 'seat-1-1';
+    `)
+    const workers: Worker[] = []
+    const barrier = new Int32Array(new SharedArrayBuffer(4))
+    try {
+      for (let index = 0; index < 2; index++) {
+        workers.push(new Worker(`
+          const { parentPort, workerData } = require('node:worker_threads')
+          async function upgrade() {
+            const { tsImport } = await import('tsx/esm/api')
+            const { openDatabase } = await tsImport(workerData.database, workerData.database)
+            const { migrate } = await tsImport(workerData.schema, workerData.schema)
+            const db = openDatabase(workerData.path)
+            try {
+              parentPort.postMessage('ready')
+              Atomics.wait(workerData.barrier, 0, 0)
+              migrate(db)
+              parentPort.postMessage({ foreignKeys: db.prepare('PRAGMA foreign_keys').get().foreign_keys })
+            } finally { db.close() }
+          }
+          upgrade()
+        `, {
+          eval: true, execArgv: [], workerData: {
+            database: new URL('./database.ts', import.meta.url).href,
+            schema: new URL('./schema.ts', import.meta.url).href,
+            path: join(directory, 'test.sqlite'), barrier,
+          },
+        }))
+      }
+      expect(await Promise.all(workers.map(worker => once(worker, 'message')))).toEqual([['ready'], ['ready']])
+      const done = Promise.all(workers.map(worker => once(worker, 'message')))
+      Atomics.store(barrier, 0, 1)
+      Atomics.notify(barrier, 0)
+      expect((await done).flat()).toEqual([{ foreignKeys: 1 }, { foreignKeys: 1 }])
+      expect(db.prepare('SELECT version FROM migrations ORDER BY version').all())
+        .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
+      expect(db.prepare('SELECT id, status FROM holds').all()).toEqual([{ id: 'held', status: 'active' }])
+      expect(db.prepare('SELECT seat_id FROM show_seats WHERE hold_id = ?').all('held'))
+        .toEqual([{ seat_id: 'seat-1-1' }])
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally { await Promise.all(workers.map(worker => worker.terminate())) }
+  }, 15_000)
 
   it('rolls back v3 migration on invalid references and re-enables foreign keys', () => {
     restoreV2Holds()

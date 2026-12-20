@@ -254,6 +254,19 @@ describe('checkout and bookings API', () => {
     expect((await pay(id)).body).toEqual(purchase.body)
   })
 
+  it('rejects nonempty unsupported cancellation bodies without releasing seats', async () => {
+    const id = await hold()
+    const before = assigned()
+    for (const mediaType of ['text/plain', 'application/x-www-form-urlencoded', 'application/octet-stream']) {
+      const denied = await cancel(id).set('Content-Type', mediaType).send('userId=user-bob')
+      expect(denied.status).toBe(400)
+      expect(denied.body.error.code).toBe('INVALID_INPUT')
+      expect(holdRow(id)?.status).toBe('active')
+      expect(assigned()).toEqual(before)
+    }
+    expect((await cancel(id).send({})).status).toBe(200)
+  })
+
   it('rolls back the cancellation status and all seats when releasing a seat fails', async () => {
     const id = await hold()
     const before = assigned()

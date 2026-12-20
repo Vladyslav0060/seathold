@@ -10,7 +10,8 @@ import {
 import { ErrorNotice, LoadingCards } from '@/components/page-feedback'
 import { useRemote } from '@/hooks/use-remote'
 import { formatCountdown, formatDate, seatLabel } from '@/lib/format'
-import { clearStoredHold } from '@/lib/hold-storage'
+import { clearStoredHold, notifyHoldChanged, watchHoldChanges } from '@/lib/hold-storage'
+import { holdDeadline, remainingSeconds } from '@/lib/hold-time'
 import { ApiError, errorMessage, type Api, type Booking, type PendingBooking } from '@/lib/api'
 
 function ReservationDetails({ booking }: { booking: Booking | PendingBooking }) {
@@ -61,17 +62,18 @@ export function Bookings({ api, userId }: { api: Api; userId: string }) {
   const pending = data?.bookings.filter(item => item.status === 'pending')
     .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt) || a.holdId.localeCompare(b.holdId)) ?? []
   const confirmed = data?.bookings.filter(item => item.status === 'confirmed') ?? []
-  const serverNow = data ? Date.parse(data.serverNow) + Math.max(0, now - data.receivedAt) : 0
+  const deadlineFor = (booking: PendingBooking) => data ? holdDeadline(booking.expiresAt, data.serverNow, data.receivedAt) : 0
 
   useEffect(() => {
     if (!data) return
-    const expiries = data.bookings.filter(item => item.status === 'pending').map(item => Date.parse(item.expiresAt))
+    const expiries = data.bookings.filter(item => item.status === 'pending')
+      .map(item => holdDeadline(item.expiresAt, data.serverNow, data.receivedAt))
     if (!expiries.length) return
     const nextExpiry = Math.min(...expiries)
     const interval = window.setInterval(() => {
       const currentTime = performance.now()
       setNow(currentTime)
-      if (Date.parse(data.serverNow) + currentTime - data.receivedAt >= nextExpiry) {
+      if (currentTime >= nextExpiry) {
         window.clearInterval(interval)
         reload()
       }
@@ -84,8 +86,12 @@ export function Bookings({ api, userId }: { api: Api; userId: string }) {
       if (!cancellingId) reload()
     }
     window.addEventListener('focus', refreshOnFocus)
-    return () => window.removeEventListener('focus', refreshOnFocus)
-  }, [cancellingId, reload])
+    const stopWatching = watchHoldChanges(userId, refreshOnFocus)
+    return () => {
+      window.removeEventListener('focus', refreshOnFocus)
+      stopWatching()
+    }
+  }, [cancellingId, reload, userId])
 
   async function cancel(booking: PendingBooking) {
     if (cancellingId) return
@@ -103,6 +109,7 @@ export function Bookings({ api, userId }: { api: Api; userId: string }) {
       setFailure(errorMessage(error))
     } finally {
       setCancellingId(null)
+      notifyHoldChanged(userId, booking.holdId)
       reload()
     }
   }
@@ -120,7 +127,7 @@ export function Bookings({ api, userId }: { api: Api; userId: string }) {
     {pending.length > 0 && <section className="grid gap-3" aria-label="Active reservations">
       <h2 className="text-xl font-semibold">Active reservations</h2>
       {pending.map(booking => {
-        const seconds = Math.max(0, Math.ceil((Date.parse(booking.expiresAt) - serverNow) / 1000))
+        const seconds = remainingSeconds(deadlineFor(booking), Math.max(now, data?.receivedAt ?? now))
         return <Card key={booking.holdId}>
           <CardContent className="grid gap-4 sm:grid-cols-[1fr_auto]">
             <ReservationDetails booking={booking} />

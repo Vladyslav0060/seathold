@@ -12,6 +12,7 @@ const credentials = z.strictObject({
   password: z.string().min(1).max(1024),
 })
 const emptyQuery = z.strictObject({})
+const emptyBody = z.union([emptyQuery, z.undefined(), z.instanceof(Buffer).refine(body => body.length === 0)])
 const identifier = z.string().min(1).max(200).refine(value => value.trim() === value)
 const holdInput = z.strictObject({
   showId: identifier,
@@ -78,9 +79,9 @@ export function createApp({ db, clock, holdDurationSeconds }: {
     const { result } = paymentInput.parse(request.body)
     response.json(bookings.pay(holdId, response.locals.user.id, result))
   })
-  app.post('/holds/:holdId/cancel', requireAuth, (request, response) => {
+  app.post('/holds/:holdId/cancel', requireAuth, express.raw({ type: () => true, limit: '16kb' }), (request, response) => {
     emptyQuery.parse(request.query)
-    if (request.body !== undefined) emptyQuery.parse(request.body)
+    emptyBody.parse(request.body)
     const holdId = identifier.parse(request.params.holdId)
     response.json(holds.cancel(holdId, response.locals.user.id))
   })
